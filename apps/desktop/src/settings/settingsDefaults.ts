@@ -197,8 +197,6 @@ export function resetCategorySettings(
       return {
         ...current,
         quickRunOnDrop: def.quickRunOnDrop,
-        colorChildren: def.colorChildren,
-        detectMarkers: def.detectMarkers,
         system: {
           ...current.system,
           general: { ...def.system.general },

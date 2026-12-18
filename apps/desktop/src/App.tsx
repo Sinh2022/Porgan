@@ -6,7 +6,6 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   BUILTIN_BUS_DEFAULTS,
   getFallbackBusName,
-  mergeBusConfigs,
 } from "./busCatalog";
 import { BusPreviewBoard } from "./components/BusPreviewBoard";
 import { ConfigModal } from "./components/ConfigModal";
@@ -427,11 +426,6 @@ export const App: React.FC = () => {
     },
     [persistSettings]
   );
-
-  const handleResetBusConfigs = useCallback(() => {
-    const resetList = mergeBusConfigs([], settingsRef.current.groupVocals);
-    persistSettings({ ...settingsRef.current, busConfigs: resetList });
-  }, [persistSettings]);
 
   const updateSilence = useCallback(
     (patch: Partial<SilenceConfigState>, immediate = true) => {
@@ -1748,7 +1742,6 @@ export const App: React.FC = () => {
               onAddCustomBus={handleAddCustomBus}
               onUpdateBusConfig={handleUpdateBusConfig}
               onDeleteCustomBus={handleDeleteCustomBus}
-              onResetBusConfigs={handleResetBusConfigs}
               onRetrySave={retrySave}
               onResetCategory={resetCategory}
               onResetAll={resetAll}
@@ -1843,14 +1836,16 @@ export const App: React.FC = () => {
               {t("cmd.reportIssue")}
             </button>
           )}
-          <button
-            className={`win-btn subtle ${configOpen ? "active-filter" : ""}`}
-            onClick={() => setConfigOpen((v) => !v)}
-            title={`Ctrl+, • ${configSummary}`}
-          >
-            <SlidersIcon size={14} /> {t("cmd.config")}
-            {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
-          </button>
+          {activeView !== "settings" && (
+            <button
+              className={`win-btn subtle ${configOpen ? "active-filter" : ""}`}
+              onClick={() => setConfigOpen((v) => !v)}
+              title={`Ctrl+, • ${configSummary}`}
+            >
+              <SlidersIcon size={14} /> {t("cmd.config")}
+              {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
+            </button>
+          )}
           <button className="win-btn subtle" onClick={() => setLogOpen(!logOpen)}>
             <TerminalIcon size={14} /> {t("cmd.logs", { count: logs.length })}
           </button>

@@ -14,7 +14,6 @@ interface DiagnosticsSettingsProps {
   hasPrevSettings: boolean;
   logs: LogEntry[];
   highlightedId: string | null;
-  onRetrySave: () => Promise<boolean>;
   onImportSettings: (
     raw: unknown
   ) => { ok: true; warnings: string[] } | { ok: false; error: string };
@@ -46,7 +45,6 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
   hasPrevSettings,
   logs,
   highlightedId,
-  onRetrySave,
   onImportSettings,
   onRestorePrevious,
   onResetAll,
@@ -211,36 +209,17 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
       data-setting-id="diagnosticsBundle"
     >
       <section className="st-group">
-        <h3 className="st-group-title">{isVi ? "Trạng thái lưu & Phiên bản" : "Persistence & Runtime Health"}</h3>
-        <div className="st-diag-grid">
-          <div className="st-info-card">
-            <div className="st-info-card-title">Porgan Desktop &amp; Engine</div>
-            <p className="st-info-card-body">
-              App: <strong>v{diag?.app_version || "2.2.0"}</strong> • Engine:{" "}
-              <strong>v{engineVersion || "2.2.0"}</strong> ({diag?.engine_available ? "OK" : "Missing"})
-            </p>
-            <p className="st-info-card-body" style={{ marginTop: 4, wordBreak: "break-all" }}>
-              {diag?.settings_path || "settings.json"}
-            </p>
-          </div>
-          <div className="st-info-card">
-            <div className="st-info-card-title">{isVi ? "Trạng thái ghi Settings" : "Settings Save State"}</div>
-            <p className="st-info-card-body">
-              Status: <strong>{saveStatus.toUpperCase()}</strong>
-              {lastSavedAt ? ` (${lastSavedAt})` : ""}
-            </p>
-            {saveError && <div className="st-inline-err">{saveError}</div>}
-            {saveStatus === "error" && (
-              <button
-                type="button"
-                className="win-btn compact win-btn-accent"
-                style={{ marginTop: 6 }}
-                onClick={() => void onRetrySave()}
-              >
-                {isVi ? "Thử lưu lại" : "Retry save"}
-              </button>
-            )}
-          </div>
+        <h3 className="st-group-title">{isVi ? "Phiên bản & Lưu trữ" : "Runtime & Storage"}</h3>
+        <div className="st-info-card">
+          <div className="st-info-card-title">Porgan Desktop &amp; Engine</div>
+          <p className="st-info-card-body">
+            App: <strong>v{diag?.app_version || "2.2.0"}</strong> • Engine:{" "}
+            <strong>v{engineVersion || "2.2.0"}</strong> ({diag?.engine_available ? "OK" : "Missing"})
+          </p>
+          <p className="st-info-card-body" style={{ marginTop: 4, wordBreak: "break-all" }}>
+            {diag?.settings_path || "settings.json"}
+          </p>
+          {saveError && <div className="st-inline-err">{saveError}</div>}
         </div>
       </section>
 

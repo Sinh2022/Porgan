@@ -95,13 +95,34 @@ try {
   assert.ok(busErr["bus_custom_1"]);
   assert.ok(busErr["bus_hex_custom_1"]);
 
-  // 6. Reset scopes: resetAllPreferences resets mtTargetDaws & prefs while preserving recent
+  // 6. Reset scopes: resetAllPreferences resets mtTargetDaws & prefs while preserving recent,
+  //    and resetCategorySettings stays strictly isolated per category
   const modified = {
     ...defs.createDefaultSettings("C:\\Custom"),
+    quickRunOnDrop: true,
+    colorChildren: false,
+    groupVocals: false,
+    detectMarkers: false,
     mtTargetDaws: ["ableton"],
     overwriteExisting: true,
     recent: legacyRaw.recent,
   };
+  const afterGenReset = defs.resetCategorySettings(modified, "general", "C:\\Default");
+  assert.equal(afterGenReset.quickRunOnDrop, false);
+  assert.equal(afterGenReset.colorChildren, false, "General reset must not mutate colorChildren");
+  assert.equal(afterGenReset.detectMarkers, false, "General reset must not mutate detectMarkers");
+
+  const afterBusReset = defs.resetCategorySettings(modified, "buses", "C:\\Default");
+  assert.equal(afterBusReset.colorChildren, true);
+  assert.equal(afterBusReset.groupVocals, true);
+  assert.equal(afterBusReset.quickRunOnDrop, true, "Buses reset must not mutate quickRunOnDrop");
+  assert.equal(afterBusReset.detectMarkers, false, "Buses reset must not mutate detectMarkers");
+
+  const afterMarkerReset = defs.resetCategorySettings(modified, "markers", "C:\\Default");
+  assert.equal(afterMarkerReset.detectMarkers, true);
+  assert.equal(afterMarkerReset.colorChildren, false, "Markers reset must not mutate colorChildren");
+  assert.equal(afterMarkerReset.quickRunOnDrop, true, "Markers reset must not mutate quickRunOnDrop");
+
   const afterReset = defs.resetAllPreferences(modified, "C:\\Default", true);
   assert.deepEqual(afterReset.mtTargetDaws, ["nuendo", "flstudio"]);
   assert.equal(afterReset.overwriteExisting, false);

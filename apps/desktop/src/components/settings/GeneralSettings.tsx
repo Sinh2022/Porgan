@@ -41,43 +41,21 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
   return (
     <div className="st-cat-stack">
-      <div className="st-status-banner">
-        <span className="st-status-dot ok" />
-        <span>
-          {settings.quickRunOnDrop
-            ? isVi
-              ? "Trạng thái luồng kéo thả: Chạy nhanh 1-Click (bỏ qua bảng xem trước Bus)"
-              : "Drop workflow status: Quick Run enabled (skips Bus Preview Board)"
-            : isVi
-            ? "Trạng thái luồng kéo thả: Xem trước Bus trước khi xuất (Khuyên dùng)"
-            : "Drop workflow status: Preview before export (Recommended)"}
-        </span>
-      </div>
-
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Luồng làm việc" : "Workflow"}</h3>
-        <div className="st-param-grid-2">
-          <ToggleSettingRow
-            id="quickRunOnDrop"
-            label={isVi ? "Chạy ngay khi kéo thả" : "Quick Run on drop"}
-            description={
-              isVi
-                ? "Bỏ qua Bus Preview Board và xử lý ngay khi thả file."
-                : "Skips Bus Preview Board and exports immediately on drop."
-            }
-            checked={settings.quickRunOnDrop}
-            dangerHint
-            highlighted={highlightedId === "quickRunOnDrop"}
-            onChange={(v) => onUpdateSettings({ quickRunOnDrop: v })}
-          />
-          <ToggleSettingRow
-            id="colorChildren"
-            label={isVi ? "Đồng bộ màu track con" : "Sync child-track colors"}
-            checked={settings.colorChildren}
-            highlighted={highlightedId === "colorChildren"}
-            onChange={(v) => onUpdateSettings({ colorChildren: v })}
-          />
-        </div>
+        <ToggleSettingRow
+          id="quickRunOnDrop"
+          label={isVi ? "Chạy ngay khi kéo thả" : "Quick Run on drop"}
+          description={
+            isVi
+              ? "Bỏ qua Bus Preview Board và xử lý ngay khi thả file."
+              : "Skips Bus Preview Board and exports immediately on drop."
+          }
+          checked={settings.quickRunOnDrop}
+          dangerHint
+          highlighted={highlightedId === "quickRunOnDrop"}
+          onChange={(v) => onUpdateSettings({ quickRunOnDrop: v })}
+        />
       </section>
 
       <section className="st-group">
@@ -157,45 +135,38 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
 
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Hệ thống & Cửa sổ" : "Window & Startup"}</h3>
-        <div className="st-param-grid-2">
-          <ToggleSettingRow
-            id="startupTray"
-            label={isVi ? "Khởi động cùng Windows" : "Launch at startup"}
-            checked={sys.general.launchAtStartup}
-            highlighted={highlightedId === "startupTray"}
-            onChange={(v) => {
-              updateGen({ launchAtStartup: v });
-              invoke("set_startup_enabled", { enabled: v }).catch(() => {});
-            }}
-          />
-          <ToggleSettingRow
-            label={isVi ? "Thu nhỏ xuống Tray khi đóng" : "Minimize to tray on close"}
-            checked={sys.general.minimizeToTray}
-            onChange={(v) => {
-              updateGen({ minimizeToTray: v });
-              invoke("set_runtime_prefs", {
-                minimizeToTray: v,
-                rememberBounds: sys.general.rememberWindowBounds,
-              }).catch(() => {});
-            }}
-          />
-          <ToggleSettingRow
-            label={isVi ? "Nhớ vị trí & kích thước cửa sổ" : "Remember window bounds"}
-            checked={sys.general.rememberWindowBounds}
-            onChange={(v) => {
-              updateGen({ rememberWindowBounds: v });
-              invoke("set_runtime_prefs", {
-                minimizeToTray: sys.general.minimizeToTray,
-                rememberBounds: v,
-              }).catch(() => {});
-            }}
-          />
-          <ToggleSettingRow
-            label={isVi ? "Bỏ qua cảnh báo UAC" : "Skip UAC prompt"}
-            checked={sys.general.skipUAC}
-            onChange={(v) => updateGen({ skipUAC: v })}
-          />
-        </div>
+        <ToggleSettingRow
+          id="startupTray"
+          label={isVi ? "Khởi động cùng Windows" : "Launch at startup"}
+          checked={sys.general.launchAtStartup}
+          highlighted={highlightedId === "startupTray"}
+          onChange={(v) => {
+            updateGen({ launchAtStartup: v });
+            invoke("set_startup_enabled", { enabled: v }).catch(() => {});
+          }}
+        />
+        <ToggleSettingRow
+          label={isVi ? "Thu nhỏ xuống Tray khi đóng" : "Minimize to tray on close"}
+          checked={sys.general.minimizeToTray}
+          onChange={(v) => {
+            updateGen({ minimizeToTray: v });
+            invoke("set_runtime_prefs", {
+              minimizeToTray: v,
+              rememberBounds: sys.general.rememberWindowBounds,
+            }).catch(() => {});
+          }}
+        />
+        <ToggleSettingRow
+          label={isVi ? "Nhớ vị trí & kích thước cửa sổ" : "Remember window bounds"}
+          checked={sys.general.rememberWindowBounds}
+          onChange={(v) => {
+            updateGen({ rememberWindowBounds: v });
+            invoke("set_runtime_prefs", {
+              minimizeToTray: sys.general.minimizeToTray,
+              rememberBounds: v,
+            }).catch(() => {});
+          }}
+        />
       </section>
 
       <section className="st-group">

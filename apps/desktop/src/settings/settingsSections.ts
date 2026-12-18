@@ -41,7 +41,7 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
   },
   {
     id: "colorChildren",
-    category: "general",
+    category: "buses",
     label: "Sync child-track colors with Bus colors",
     key: "colorChildren",
     description: "Apply parent Bus colors to child tracks and clips.",
@@ -68,8 +68,8 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
     category: "general",
     label: "Windows Startup, System Tray & Window Bounds",
     key: "system.general.minimizeToTray",
-    description: "Launch at login, minimize to tray, remember window position, skip UAC.",
-    keywords: ["startup", "tray", "bounds", "uac", "window"],
+    description: "Launch at login, minimize to tray, remember window position.",
+    keywords: ["startup", "tray", "bounds", "window"],
   },
   {
     id: "notifications",
@@ -124,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
     category: "buses",
     label: "Group Vocals into VOCAL BUS",
     key: "groupVocals",
-    description: "Route classified Vocal tracks into VOCAL BUS (synced with Bus list).",
+    description: "Toggle VOCAL BUS in Built-in Buses to route Vocal tracks into VOCAL BUS.",
     keywords: ["vocal", "bus", "group"],
   },
   {

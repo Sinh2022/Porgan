@@ -5,7 +5,7 @@ import { WRITABLE_DAW_CAPABILITIES } from "../../settings/dawCapabilities";
 import { validateTargetDaws } from "../../settings/settingsValidation";
 import { AppSettings } from "../../types";
 import { FolderIcon, FolderOpenIcon } from "../Icons";
-import { SettingRow, ToggleSettingRow } from "./SettingRow";
+import { ToggleSettingRow } from "./SettingRow";
 
 interface DawExportSettingsProps {
   settings: AppSettings;
@@ -115,7 +115,7 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
               className="win-btn subtle"
               onClick={() => onUpdateSettings({ mtOutDir: defaultOutDir })}
             >
-              {isVi ? "Mặc định" : "Reset"}
+              {isVi ? "Mặc định" : "Default"}
             </button>
           </div>
           {dirCheck && !dirCheck.writable && (

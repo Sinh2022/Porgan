@@ -3,8 +3,8 @@ import { BUS_COLOR_PALETTE } from "../../busCatalog";
 import { BUS_DESCRIPTIONS } from "../../settings/settingsDefaults";
 import { isValidHexColor } from "../../settings/settingsValidation";
 import { AppSettings, CustomBusConfig, TrackItem } from "../../types";
-import { PlusIcon, ResetIcon, TrashIcon } from "../Icons";
-import { ToggleSettingRow } from "./SettingRow";
+import { PlusIcon, TrashIcon } from "../Icons";
+import { HelpTooltip, ToggleSettingRow } from "./SettingRow";
 
 interface BusSettingsProps {
   settings: AppSettings;
@@ -18,16 +18,16 @@ interface BusSettingsProps {
     patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled" | "keywords">>
   ) => boolean;
   onDeleteCustomBus: (id: string) => void;
-  onResetBusConfigs: () => void;
 }
 
 const BusManagerRow: React.FC<{
   bus: CustomBusConfig;
   isVi: boolean;
   trackCount: number | null;
+  highlighted?: boolean;
   onUpdate: BusSettingsProps["onUpdateBusConfig"];
   onRequestDelete: (bus: CustomBusConfig) => void;
-}> = ({ bus, isVi, trackCount, onUpdate, onRequestDelete }) => {
+}> = ({ bus, isVi, trackCount, highlighted, onUpdate, onRequestDelete }) => {
   const [nameDraft, setNameDraft] = useState(bus.name);
   const [hexDraft, setHexDraft] = useState(bus.hex_color);
   const [kwOpen, setKwOpen] = useState(false);
@@ -84,7 +84,11 @@ const BusManagerRow: React.FC<{
   };
 
   return (
-    <div className={`st-bus-row ${!isEnabled ? "disabled" : ""}`} title={desc}>
+    <div
+      data-setting-id={bus.id === "VOCAL BUS" ? "groupVocals" : undefined}
+      className={`st-bus-row ${!isEnabled ? "disabled" : ""} ${highlighted ? "st-row-highlight" : ""}`}
+      title={desc}
+    >
       <div className="st-bus-main">
         <label className="cfg-color-swatch" style={{ backgroundColor: bus.hex_color }}>
           <input
@@ -123,6 +127,15 @@ const BusManagerRow: React.FC<{
             <span className={`cfg-bus-badge ${bus.isCustom ? "custom" : ""}`}>
               {bus.isCustom ? (isVi ? "Tùy chỉnh" : "Custom") : isVi ? "Mặc định" : "Built-in"}
             </span>
+            {bus.id === "VOCAL BUS" && (
+              <HelpTooltip
+                text={
+                  isVi
+                    ? "Gom các track Vocal vào VOCAL BUS. Tắt để giữ track Vocal ở cấp ngoài cùng."
+                    : "Routes classified vocal tracks into VOCAL BUS. Disable to keep vocal tracks ungrouped at top level."
+                }
+              />
+            )}
             {trackCount !== null && (
               <span className="st-bus-count">{trackCount} trk</span>
             )}
@@ -203,7 +216,6 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
   onAddCustomBus,
   onUpdateBusConfig,
   onDeleteCustomBus,
-  onResetBusConfigs,
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
   const buses = settings.busConfigs || [];
@@ -262,18 +274,7 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Quy tắc gom nhóm" : "Organization Rules"}</h3>
         <ToggleSettingRow
-          id="groupVocals"
-          label={isVi ? "Gom track Vocal vào VOCAL BUS" : "Group Vocals into VOCAL BUS"}
-          description={
-            isVi
-              ? "Đồng bộ với trạng thái bật/tắt của VOCAL BUS. Tắt nếu project chỉ có 1 track Vocal lẻ."
-              : "Synchronized with VOCAL BUS enabled state. Disable if your project has only a single lead vocal track."
-          }
-          checked={settings.groupVocals}
-          highlighted={highlightedId === "groupVocals"}
-          onChange={(v) => onUpdateSettings({ groupVocals: v })}
-        />
-        <ToggleSettingRow
+          id="colorChildren"
           label={isVi ? "Đồng bộ màu track con theo màu Bus" : "Sync child-track colors with Bus colors"}
           description={
             isVi
@@ -281,6 +282,7 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
               : "Apply parent Bus colors to child tracks and clips."
           }
           checked={settings.colorChildren}
+          highlighted={highlightedId === "colorChildren"}
           onChange={(v) => onUpdateSettings({ colorChildren: v })}
         />
       </section>
@@ -290,10 +292,6 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
           <h3 className="st-group-title">
             {isVi ? "Quản lý Bus & Từ khóa" : "Bus Manager & Classifier Keywords"}
           </h3>
-          <button type="button" className="win-btn compact" onClick={onResetBusConfigs}>
-            <ResetIcon size={12} />
-            <span>{isVi ? "Đặt lại định nghĩa Bus" : "Reset Bus definitions"}</span>
-          </button>
         </div>
 
         <div className="st-add-bus-card">
@@ -363,6 +361,7 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
                 bus={b}
                 isVi={isVi}
                 trackCount={trackCounts ? trackCounts.get(b.name) || 0 : null}
+                highlighted={b.id === "VOCAL BUS" && highlightedId === "groupVocals"}
                 onUpdate={onUpdateBusConfig}
                 onRequestDelete={handleDeleteRequest}
               />

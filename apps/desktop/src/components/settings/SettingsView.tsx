@@ -59,7 +59,6 @@ export interface SettingsViewProps {
     patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled" | "keywords">>
   ) => boolean;
   onDeleteCustomBus: (id: string) => void;
-  onResetBusConfigs: () => void;
   onRetrySave: () => Promise<boolean>;
   onResetCategory: (cat: SettingsCategoryId) => void;
   onResetAll: (preserveRecent: boolean) => void;
@@ -94,7 +93,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onAddCustomBus,
   onUpdateBusConfig,
   onDeleteCustomBus,
-  onResetBusConfigs,
   onRetrySave,
   onResetCategory,
   onResetAll,
@@ -323,7 +321,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onAddCustomBus={onAddCustomBus}
               onUpdateBusConfig={onUpdateBusConfig}
               onDeleteCustomBus={onDeleteCustomBus}
-              onResetBusConfigs={onResetBusConfigs}
             />
           )}
 
@@ -383,7 +380,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               hasPrevSettings={hasPrevSettings}
               logs={logs}
               highlightedId={highlightedId}
-              onRetrySave={onRetrySave}
               onImportSettings={onImportSettings}
               onRestorePrevious={onRestorePrevious}
               onResetAll={onResetAll}

@@ -1,6 +1,6 @@
 import React from "react";
 import { AppSettings } from "../../types";
-import { HelpTooltip, ToggleSettingRow } from "./SettingRow";
+import { ToggleSettingRow } from "./SettingRow";
 
 interface ProjectSafetySettingsProps {
   settings: AppSettings;
@@ -15,26 +15,8 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
 
-  const safetyTip = isVi
-    ? "Organize Existing: mặc định xuất file _Organized (khi bật Ghi đè sẽ kiểm tra .bak và hỏi xác nhận). Multitrack Create: luôn tạo mới tại thư mục xuất, không bao giờ sửa WAV gốc."
-    : "Organize Existing: writes _Organized copy by default (Overwrite verifies .bak and asks confirmation). Multitrack Create: always writes to Output Folder, never modifies source WAVs.";
-
   return (
     <div className="st-cat-stack">
-      <div className="st-status-banner">
-        <span className="st-status-dot ok" />
-        <span>
-          {settings.overwriteExisting
-            ? isVi
-              ? "Chế độ Ghi đè: Tạo & kiểm tra .bak + hỏi xác nhận"
-              : "Overwrite mode: Verified .bak backup + confirmation"
-            : isVi
-            ? "Chế độ An toàn: Xuất bản sao _Organized, giữ nguyên file gốc"
-            : "Safe mode: Writes _Organized copy, keeps original intact"}
-        </span>
-        <HelpTooltip text={safetyTip} />
-      </div>
-
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Chính sách ghi đè & Sao lưu" : "Overwrite & Backup Policy"}</h3>
         <ToggleSettingRow
@@ -42,8 +24,8 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
           label={isVi ? "Ghi đè file project gốc (.bak)" : "Overwrite original project (.bak)"}
           description={
             isVi
-              ? "Chỉ áp dụng cho Organize Existing. Kiểm tra .bak trước khi ghi đè và hủy nếu sao lưu lỗi."
-              : "Applies to Organize Existing only. Verifies .bak backup before replacing original and aborts on failure."
+              ? "Organize Existing mặc định xuất bản sao _Organized. Khi bật, Porgan kiểm tra .bak trước khi ghi đè và hủy nếu sao lưu lỗi. Multitrack Create không bao giờ sửa file WAV gốc."
+              : "Organize Existing writes an _Organized copy by default. When enabled, Porgan verifies <project>.bak before overwriting and aborts if backup fails. Multitrack Create never modifies source WAVs."
           }
           checked={settings.overwriteExisting}
           dangerHint

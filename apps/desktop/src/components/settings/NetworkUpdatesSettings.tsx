@@ -208,14 +208,9 @@ export const NetworkUpdatesSettings: React.FC<NetworkUpdatesSettingsProps> = ({
           {(
             [
               {
-                id: "auto",
-                en: "Automatically check & notify for updates (Recommended)",
-                vi: "Tự động kiểm tra và thông báo bản mới (Khuyên dùng)",
-              },
-              {
                 id: "notify",
-                en: "Notify when new updates are available",
-                vi: "Chỉ thông báo khi có bản cập nhật mới",
+                en: "Check & notify when updates are available (Recommended)",
+                vi: "Kiểm tra và thông báo khi có bản mới (Khuyên dùng)",
               },
               {
                 id: "manual",
@@ -228,12 +223,16 @@ export const NetworkUpdatesSettings: React.FC<NetworkUpdatesSettingsProps> = ({
               <input
                 type="radio"
                 name="st-upd"
-                checked={sys.updates.frequency === opt.id}
+                checked={
+                  opt.id === "manual"
+                    ? sys.updates.frequency === "manual"
+                    : sys.updates.frequency !== "manual"
+                }
                 onChange={() =>
                   updateUpdates({
                     frequency: opt.id,
                     autoCheck: opt.id !== "manual",
-                    autoDownload: opt.id === "auto",
+                    autoDownload: false,
                   })
                 }
               />
