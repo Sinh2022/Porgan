@@ -24,6 +24,7 @@ interface DiagnosticsSettingsProps {
     opts?: { immediate?: boolean }
   ) => void;
   onOpenReportModal: (kind: GitHubReportKind) => void;
+  onOpenOnboarding: () => void;
 }
 
 interface AppDiagnosticsInfo {
@@ -50,6 +51,7 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
   onResetAll,
   onUpdateSystem,
   onOpenReportModal,
+  onOpenOnboarding,
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
   const [diag, setDiag] = useState<AppDiagnosticsInfo | null>(null);
@@ -341,6 +343,9 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
           </button>
           <button type="button" className="win-btn" onClick={handleClearCache}>
             {isVi ? "Dọn file tạm & Cache" : "Clear Cache"}
+          </button>
+          <button type="button" className="win-btn" onClick={onOpenOnboarding}>
+            {isVi ? "Chạy hướng dẫn thiết lập..." : "Run Setup Wizard..."}
           </button>
           <button
             type="button"

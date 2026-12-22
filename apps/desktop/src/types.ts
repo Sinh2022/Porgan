@@ -1,4 +1,4 @@
-export type AppView = "existing" | "multitrack" | "gainstage" | "recent" | "settings";
+export type AppView = "existing" | "multitrack" | "gainstage" | "batch" | "profiles" | "recent" | "settings";
 
 export type LanguageCode =
   | "en-US"
@@ -265,6 +265,32 @@ export interface RecentItem {
   timestamp: string;
 }
 
+export interface StudioProfile {
+  id: string;
+  name: string;
+  description: string;
+  isBuiltin?: boolean;
+  groupVocals: boolean;
+  colorChildren: boolean;
+  detectMarkers: boolean;
+  enabledBusIds?: string[];
+  busConfigs?: CustomBusConfig[];
+  silence: Partial<SilenceConfigState>;
+  gainstage: Partial<GainStageConfigState>;
+  mtTargetDaws?: string[];
+}
+
+export interface BatchQueueItem {
+  id: string;
+  kind: "existing" | "multitrack";
+  title: string;
+  path: string;
+  status: "queued" | "running" | "done" | "error";
+  summary?: string;
+  outputPath?: string;
+  error?: string;
+}
+
 export interface AppSettings {
   schemaVersion?: number;
   quickRunOnDrop: boolean;
@@ -282,6 +308,9 @@ export interface AppSettings {
   system: SystemSettings;
   windowBounds?: WindowBounds;
   recent: RecentItem[];
+  activeProfileId?: string | null;
+  customProfiles?: StudioProfile[];
+  onboardingCompleted?: boolean;
 }
 
 export interface EngineProgress {

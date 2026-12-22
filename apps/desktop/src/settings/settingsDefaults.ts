@@ -7,7 +7,7 @@ import {
   SystemSettings,
 } from "../types";
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 export const SONG_STRUCTURE_LABELS = [
   "INTRO",
@@ -181,6 +181,9 @@ export function createDefaultSettings(defaultOutDir = ""): AppSettings {
     gainstage: { ...DEFAULT_GAINSTAGE },
     system: JSON.parse(JSON.stringify(DEFAULT_SYSTEM_SETTINGS)) as SystemSettings,
     recent: [],
+    activeProfileId: "pop_vocal",
+    customProfiles: [],
+    onboardingCompleted: false,
   };
 }
 
@@ -215,6 +218,7 @@ export function resetCategorySettings(
         mtCreateSubfolder: def.mtCreateSubfolder,
         mtCopyAudio: def.mtCopyAudio,
         mtTargetDaws: [...def.mtTargetDaws],
+        overwriteExisting: def.overwriteExisting,
       };
     case "buses":
       return {
@@ -226,6 +230,7 @@ export function resetCategorySettings(
     case "tempo":
       return {
         ...current,
+        detectMarkers: def.detectMarkers,
         silence: {
           ...current.silence,
           auto_tempo: def.silence.auto_tempo,
@@ -284,5 +289,7 @@ export function resetAllPreferences(
     ...def,
     windowBounds: current.windowBounds,
     recent: preserveRecent ? [...(current.recent || [])] : [],
+    customProfiles: current.customProfiles || [],
+    onboardingCompleted: true,
   };
 }

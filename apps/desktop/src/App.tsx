@@ -8,16 +8,21 @@ import {
   getFallbackBusName,
 } from "./busCatalog";
 import { BusPreviewBoard } from "./components/BusPreviewBoard";
+import { BatchQueueView } from "./components/BatchQueueView";
 import { ConfigModal } from "./components/ConfigModal";
+import { ExportPreviewModal } from "./components/ExportPreviewModal";
+import { FirstRunModal } from "./components/FirstRunModal";
 import { GainStagePromptModal } from "./components/GainStagePromptModal";
 import { GainStageView } from "./components/GainStageView";
 import { GitHubReportModal } from "./components/GitHubReportModal";
-import { ClearIcon, ExternalIcon, FolderIcon, LayersIcon, MusicNoteIcon, PlayIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
+import { ClearIcon, FolderIcon, LayersIcon, MeterIcon, MusicNoteIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
 import { LogDrawer } from "./components/LogDrawer";
+import { ProfilesView } from "./components/ProfilesView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { createT, getLanguageMeta } from "./i18n";
+import { applyProfileToSettings, createCustomProfileFromSettings, getAllProfiles } from "./settings/profiles";
 import { DEFAULT_SYSTEM_SETTINGS } from "./settings/settingsDefaults";
 import { validateBpmOverride, validateGainStageConfig, validateSilenceConfig } from "./settings/settingsValidation";
 import { useSettingsStore } from "./settings/useSettingsStore";
@@ -25,6 +30,7 @@ import {
   AppSettings,
   AppView,
   AudioAnalysisResult,
+  BatchQueueItem,
   CreateResult,
   CustomBusConfig,
   EngineProgress,
@@ -34,11 +40,13 @@ import {
   GitHubReportKind,
   InspectedMultitrack,
   InspectedProject,
+  LanguageCode,
   LogEntry,
   OrganizeResult,
   SettingsCategoryId,
   SilenceConfigState,
   SongSection,
+  StudioProfile,
   TrackItem,
 } from "./types";
 
@@ -101,6 +109,7 @@ export const App: React.FC = () => {
   const {
     settings,
     settingsRef,
+    settingsLoaded,
     saveStatus,
     saveError,
     lastSavedAt,
@@ -171,7 +180,18 @@ export const App: React.FC = () => {
     bpm: number | null;
     markerCount: number;
     outputPath: string;
+    exportedFiles?: { daw: string; path: string }[];
+    summaryNote?: string;
+    backupPath?: string | null;
+    supportsGainStage?: boolean;
   } | null>(null);
+  const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [recentFilter, setRecentFilter] = useState("");
+  const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const batchCancelRef = useRef(false);
+  const onboardingCheckedRef = useRef(false);
 
   const isBusyRef = useRef(isBusy);
   isBusyRef.current = isBusy;
@@ -196,6 +216,7 @@ export const App: React.FC = () => {
     (nextView: AppView) => {
       if (nextView === sceneStateRef.current.activeView) return;
       pushCurrentSceneToHistory();
+      setLastRunSummary(null);
       setActiveView(nextView);
     },
     [pushCurrentSceneToHistory]
@@ -517,19 +538,24 @@ export const App: React.FC = () => {
           : res.silence_stats?.bpm
           ? ` • ${res.silence_stats.bpm} BPM`
           : "";
-        setStatusText(`Hoàn tất (${res.daw})${tempoMsg} -> ${res.output_path}`);
+        const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
+        setStatusText(
+          isVi
+            ? `Hoàn tất (${res.daw})${tempoMsg} -> ${res.output_path}`
+            : `Exported (${res.daw})${tempoMsg} -> ${res.output_path}`
+        );
         setLastRunSummary({
-          title: `Xuất thành công (${res.daw})${tempoMsg}`,
+          title: isVi ? `Xuất thành công (${res.daw})${tempoMsg}` : `Exported (${res.daw})${tempoMsg}`,
           subtitle: res.output_path,
           files: [{ daw: res.daw, path: res.output_path }],
         });
-        pushLog(`[THÀNH CÔNG] ${res.daw} -> ${res.output_path}`, "success");
+        pushLog(`[OK] ${res.daw} -> ${res.output_path}`, "success");
         if (res.markers && res.markers.length > 0) {
-          pushLog(`Đã tạo ${res.markers.length} Marker cấu trúc bài nhạc`, "info");
+          pushLog(`Markers: ${res.markers.length}`, "info");
         }
         if (res.silence_stats && (res.silence_stats.tracks_split || 0) > 0) {
           pushLog(
-            `Cắt im lặng: ${res.silence_stats.tracks_split} track -> ${res.silence_stats.total_segments} đoạn (loại bỏ ${res.silence_stats.silence_removed_sec}s, Fade In/Out)`,
+            `Silence cut: ${res.silence_stats.tracks_split} track(s) -> ${res.silence_stats.total_segments} clips (-${res.silence_stats.silence_removed_sec}s)`,
             "info"
           );
         }
@@ -542,7 +568,8 @@ export const App: React.FC = () => {
           bpm: res.silence_stats?.bpm ?? null,
           timestamp: nowTimeStr(),
         });
-        if (!settingsRef.current.quickRunOnDrop && /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(res.output_path)) {
+        if (!settingsRef.current.quickRunOnDrop) {
+          const supportsGs = /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(res.output_path);
           setGsPrompt({
             open: true,
             projectName: projectPath.split(/[\\/]/).pop() || projectPath,
@@ -550,6 +577,10 @@ export const App: React.FC = () => {
             bpm: res.silence_stats?.bpm ?? null,
             markerCount: res.markers?.length ?? 0,
             outputPath: res.output_path,
+            exportedFiles: [{ daw: res.daw, path: res.output_path }],
+            summaryNote: res.note,
+            backupPath: res.backup_path || null,
+            supportsGainStage: supportsGs,
           });
         }
       } catch (err) {
@@ -624,21 +655,26 @@ export const App: React.FC = () => {
         }
         setStatusKind("ready");
         setProgressPct(100);
+        const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
         setStatusText(
-          `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
+          isVi
+            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
+            : `Created ${res.outputs.length} project(s) (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
         );
         setLastRunSummary({
-          title: `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM)`,
+          title: isVi
+            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM)`
+            : `Created ${res.outputs.length} project(s) (${res.wav_count} WAV • ${res.bpm} BPM)`,
           subtitle: res.out_dir,
           files: res.outputs.map((o) => ({ daw: o.daw, path: o.output_path })),
         });
-        pushLog(`[THÀNH CÔNG] ${res.wav_count} WAV @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
+        pushLog(`[OK] ${res.wav_count} WAV @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
         if (res.copy_verified) {
           const mb = (res.copy_verified.bytes / (1024 * 1024)).toFixed(1);
-          pushLog(`Đã sao chép & kiểm tra ${res.copy_verified.files} file WAV (${mb} MB) vào Audio/`, "info");
+          pushLog(`Copied & verified ${res.copy_verified.files} WAV(s) (${mb} MB) into Audio/`, "info");
         }
         if (res.markers && res.markers.length > 0) {
-          pushLog(`Đã tạo ${res.markers.length} Marker cấu trúc bài nhạc`, "info");
+          pushLog(`Markers: ${res.markers.length}`, "info");
         }
         for (const o of res.outputs) {
           pushLog(`  • ${o.daw} -> ${o.output_path}`, "info");
@@ -657,6 +693,7 @@ export const App: React.FC = () => {
             res.outputs.find((o) => /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(o.output_path)) ||
             res.outputs[0];
           if (!settingsRef.current.quickRunOnDrop && gsTarget) {
+            const supportsGs = /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(gsTarget.output_path);
             setGsPrompt({
               open: true,
               projectName: res.project_name,
@@ -664,6 +701,10 @@ export const App: React.FC = () => {
               bpm: res.bpm,
               markerCount: res.markers?.length ?? 0,
               outputPath: gsTarget.output_path,
+              exportedFiles: res.outputs.map((o) => ({ daw: o.daw, path: o.output_path })),
+              summaryNote: `${res.outputs.length} DAW(s) • ${res.wav_count} WAV`,
+              backupPath: null,
+              supportsGainStage: supportsGs,
             });
           }
         }
@@ -752,9 +793,14 @@ export const App: React.FC = () => {
           groupVocals: settingsRef.current.groupVocals,
           customBuses: settingsRef.current.busConfigs,
         });
+        const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
         setInspectedProject(data);
         setStatusKind("ready");
-        setStatusText(`Đã nạp ${data.tracks.length} track (${data.daw}) — Kiểm tra Bus rồi bấm Xuất`);
+        setStatusText(
+          isVi
+            ? `Đã nạp ${data.tracks.length} track (${data.daw}) — Kiểm tra Bus rồi bấm Xuất`
+            : `Loaded ${data.tracks.length} track(s) (${data.daw}) — Review Buses and export`
+        );
         pushLog(`Đã nạp ${data.project_name} (${data.daw}, ${data.tracks.length} track)`, "info");
 
         if (autoRunIfQuick && settingsRef.current.quickRunOnDrop) {
@@ -810,8 +856,13 @@ export const App: React.FC = () => {
         if (!settingsRef.current.mtOutDir) {
           updateSettings({ mtOutDir: data.default_out_dir });
         }
+        const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
         setStatusKind("ready");
-        setStatusText(`Đã nạp ${data.wav_count} file WAV — Chọn track, kiểm tra Bus & thư mục lưu rồi bấm Tạo Project`);
+        setStatusText(
+          isVi
+            ? `Đã nạp ${data.wav_count} file WAV — Chọn track, kiểm tra Bus & thư mục lưu rồi bấm Tạo Project`
+            : `Loaded ${data.wav_count} WAV file(s) — Review Buses and output settings to create`
+        );
         pushLog(`Đã nạp ${data.wav_count} file WAV từ ${data.source_dir}`, "info");
 
         if (autoRunIfQuick && settingsRef.current.quickRunOnDrop) {
@@ -866,11 +917,14 @@ export const App: React.FC = () => {
             custom_buses: settingsRef.current.busConfigs,
           },
         });
+        const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
         setGsAnalysis(res);
         setStatusKind("ready");
         setProgressPct(100);
         setStatusText(
-          `Đã phân tích ${res.tracks.length} track • ${res.sections.length} Marker (${res.bpm} BPM)`
+          isVi
+            ? `Đã phân tích ${res.tracks.length} track • ${res.sections.length} Marker (${res.bpm} BPM)`
+            : `Analyzed ${res.tracks.length} track(s) • ${res.sections.length} Markers (${res.bpm} BPM)`
         );
       } catch (err) {
         const msg = String(err);
@@ -949,9 +1003,33 @@ export const App: React.FC = () => {
     [pushLog]
   );
 
+  const appendBatchPaths = useCallback((paths: string[]) => {
+    setBatchItems((prev) => {
+      const seen = new Set(prev.map((i) => i.path.toLowerCase()));
+      const additions: BatchQueueItem[] = [];
+      for (const p of paths) {
+        if (seen.has(p.toLowerCase())) continue;
+        seen.add(p.toLowerCase());
+        const isDawFile = /\.(npr|cpr|flp|dawproject|als|rpp|tracktionedit|ardour|song)$/i.test(p);
+        additions.push({
+          id: `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          kind: isDawFile ? "existing" : "multitrack",
+          title: p.split(/[\\/]/).pop() || p,
+          path: p,
+          status: "queued",
+        });
+      }
+      return [...prev, ...additions];
+    });
+  }, []);
+
   const handleIncomingPaths = useCallback(
     (paths: string[], fromDrop: boolean) => {
       if (!paths.length || isBusyRef.current) return;
+      if (sceneStateRef.current.activeView === "batch") {
+        appendBatchPaths(paths);
+        return;
+      }
       const allWavOrDir = paths.every((p) => !/\.[a-z0-9]+$/i.test(p) || /\.wav$/i.test(p));
       if (!allWavOrDir && sceneStateRef.current.activeView === "gainstage") {
         loadGainStageProject(paths[0]);
@@ -963,8 +1041,16 @@ export const App: React.FC = () => {
         loadExistingProject(paths[0], fromDrop);
       }
     },
-    [loadExistingProject, loadGainStageProject, loadMultitrack]
+    [appendBatchPaths, loadExistingProject, loadGainStageProject, loadMultitrack]
   );
+
+  useEffect(() => {
+    if (!settingsLoaded || onboardingCheckedRef.current) return;
+    onboardingCheckedRef.current = true;
+    if (settings.onboardingCompleted === false) {
+      setOnboardingOpen(true);
+    }
+  }, [settingsLoaded, settings.onboardingCompleted]);
 
   // Startup initialization
   const didInitRef = useRef(false);
@@ -1284,6 +1370,193 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleCloseExisting = useCallback(() => {
+    if (isBusyRef.current) return;
+    setInspectedProject(null);
+    setBusOverrides({});
+    setDetectedSections([]);
+    setAudioKey(null);
+    setBpmConfidence(null);
+    setLastOutputPath(null);
+    setLastRunSummary(null);
+  }, []);
+
+  const handleCloseMultitrack = useCallback(() => {
+    if (isBusyRef.current) return;
+    setInspectedMt(null);
+    setMtInputs([]);
+    setExcludedTrackKeys(new Set());
+    setMtDetectedBpm(null);
+    setBusOverrides({});
+    setDetectedSections([]);
+    setAudioKey(null);
+    setBpmConfidence(null);
+    setLastOutputPath(null);
+    setLastRunSummary(null);
+  }, []);
+
+  const handleCloseGainStage = useCallback(() => {
+    if (isBusyRef.current) return;
+    setGsAnalysis(null);
+    setGsLastResult(null);
+    setGsModeOverrides({});
+  }, []);
+
+  const handleAddBatchProjects = async () => {
+    const sel = await openDialog({ multiple: true, filters: DAW_FILTERS });
+    if (Array.isArray(sel) && sel.length > 0) appendBatchPaths(sel);
+    else if (typeof sel === "string" && sel) appendBatchPaths([sel]);
+  };
+
+  const handleAddBatchFolders = async () => {
+    const sel = await openDialog({ directory: true, multiple: true });
+    if (Array.isArray(sel) && sel.length > 0) appendBatchPaths(sel);
+    else if (typeof sel === "string" && sel) appendBatchPaths([sel]);
+  };
+
+  const handleRunBatchQueue = async () => {
+    if (batchRunning || isBusyRef.current) return;
+    const targets = batchItems.filter((i) => i.status === "queued" || i.status === "error");
+    if (targets.length === 0) return;
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    setIsBusy(true);
+    setStatusKind("busy");
+
+    for (let idx = 0; idx < targets.length; idx++) {
+      if (batchCancelRef.current) break;
+      const item = targets[idx];
+      setProgressPct(Math.round(((idx + 0.2) / targets.length) * 100));
+      setStatusText(`[Batch ${idx + 1}/${targets.length}] ${item.title}`);
+      setBatchItems((prev) =>
+        prev.map((x) => (x.id === item.id ? { ...x, status: "running", error: undefined } : x))
+      );
+      try {
+        if (item.kind === "existing") {
+          const res = await invoke<OrganizeResult>("run_organize", {
+            payload: {
+              path: item.path,
+              color_children: settingsRef.current.colorChildren,
+              group_vocals: settingsRef.current.groupVocals,
+              overwrite: settingsRef.current.overwriteExisting,
+              bus_overrides: {},
+              custom_buses: settingsRef.current.busConfigs,
+              silence_cfg: buildSilencePayload(),
+              detect_markers: settingsRef.current.detectMarkers,
+            },
+          });
+          setBatchItems((prev) =>
+            prev.map((x) =>
+              x.id === item.id
+                ? { ...x, status: "done", outputPath: res.output_path, summary: `${res.daw} -> ${res.output_path}` }
+                : x
+            )
+          );
+          pushLog(`[BATCH OK] ${item.title} -> ${res.output_path}`, "success");
+        } else {
+          const inspected = await invoke<InspectedMultitrack>("inspect_multitrack", {
+            inputs: [item.path],
+            groupVocals: settingsRef.current.groupVocals,
+            customBuses: settingsRef.current.busConfigs,
+          });
+          const res = await invoke<CreateResult>("run_create_multitrack", {
+            payload: {
+              inputs: inspected.wav_paths,
+              target_daws: settingsRef.current.mtTargetDaws,
+              out_dir: settingsRef.current.mtOutDir || defaultOutDir,
+              project_name: inspected.default_project_name,
+              create_subfolder: settingsRef.current.mtCreateSubfolder,
+              copy_audio: settingsRef.current.mtCopyAudio,
+              color_children: settingsRef.current.colorChildren,
+              group_vocals: settingsRef.current.groupVocals,
+              bus_overrides: {},
+              custom_buses: settingsRef.current.busConfigs,
+              silence_cfg: buildSilencePayload(),
+              detect_markers: settingsRef.current.detectMarkers,
+            },
+          });
+          const firstOut = res.outputs[0]?.output_path || res.out_dir;
+          setBatchItems((prev) =>
+            prev.map((x) =>
+              x.id === item.id
+                ? {
+                    ...x,
+                    status: "done",
+                    outputPath: firstOut,
+                    summary: `${res.outputs.length} DAW(s), ${res.wav_count} WAV (${res.bpm} BPM)`,
+                  }
+                : x
+            )
+          );
+          pushLog(`[BATCH OK] ${item.title} -> ${res.out_dir}`, "success");
+        }
+      } catch (err) {
+        const msg = String(err);
+        setBatchItems((prev) =>
+          prev.map((x) => (x.id === item.id ? { ...x, status: "error", error: msg } : x))
+        );
+        pushLog(`[BATCH ERR] ${item.title}: ${msg}`, "error");
+      }
+    }
+
+    setBatchRunning(false);
+    setIsBusy(false);
+    setProgressPct(100);
+    setStatusKind("ready");
+    setStatusText(
+      effectiveLang === "vi-VN" ? "Hoàn tất xử lý hàng đợi Batch" : "Batch Queue finished"
+    );
+    setTimeout(() => setProgressPct(0), 1000);
+  };
+
+  const handleApplyProfile = useCallback(
+    (profile: StudioProfile) => {
+      updateSettings((prev) => applyProfileToSettings(prev, profile), { immediate: true });
+      const msg =
+        (settingsRef.current.system?.general?.language || "en-US") === "vi-VN"
+          ? `Đã áp dụng hồ sơ: ${profile.name}`
+          : `Applied profile: ${profile.name}`;
+      setStatusKind("ready");
+      setStatusText(msg);
+      pushLog(msg, "info");
+    },
+    [pushLog, updateSettings]
+  );
+
+  const handleSaveCustomProfile = useCallback(
+    (name: string, desc: string) => {
+      const created = createCustomProfileFromSettings(name, desc, settingsRef.current);
+      updateSettings(
+        (prev) => ({
+          ...prev,
+          activeProfileId: created.id,
+          customProfiles: [...(prev.customProfiles || []), created],
+        }),
+        { immediate: true }
+      );
+      pushLog(`Saved profile: ${created.name}`, "success");
+    },
+    [pushLog, updateSettings]
+  );
+
+  const handleDeleteCustomProfile = useCallback(
+    (id: string) => {
+      updateSettings(
+        (prev) => ({
+          ...prev,
+          activeProfileId: prev.activeProfileId === id ? "pop_vocal" : prev.activeProfileId,
+          customProfiles: (prev.customProfiles || []).filter((p) => p.id !== id),
+        }),
+        { immediate: true }
+      );
+    },
+    [updateSettings]
+  );
+
+  const activeProfileName =
+    getAllProfiles(settings).find((p) => p.id === settings.activeProfileId)?.name ||
+    "Pop / Modern Vocal";
+
   const isWorkspaceLoaded =
     (activeView === "existing" && inspectedProject !== null) ||
     (activeView === "multitrack" && inspectedMt !== null);
@@ -1293,6 +1566,7 @@ export const App: React.FC = () => {
   }, [isWorkspaceLoaded]);
 
   const sidebarCollapsed = sidebarOverride !== null ? sidebarOverride : isWorkspaceLoaded;
+  const isVi = effectiveLang === "vi-VN";
 
   const configSummary = (() => {
     const s = settings.silence;
@@ -1300,16 +1574,16 @@ export const App: React.FC = () => {
     const customCount = enabledBuses.filter((b) => b.isCustom).length;
     const busText = `${enabledBuses.length} Bus${customCount > 0 ? ` (+${customCount})` : ""}`;
     if (!s.enabled) {
-      return `Không cắt im lặng • ${busText}`;
+      return `${isVi ? "Không cắt im lặng" : "Silence off"} • ${busText}`;
     }
     const presetName =
       s.preset === "natural"
-        ? "Tự nhiên"
+        ? isVi ? "Tự nhiên" : "Natural"
         : s.preset === "tight"
-        ? "Gọn gàng"
+        ? isVi ? "Gọn gàng" : "Tight"
         : s.preset === "custom"
-        ? "Tùy chỉnh"
-        : "Tiêu chuẩn";
+        ? isVi ? "Tùy chỉnh" : "Custom"
+        : isVi ? "Tiêu chuẩn" : "Standard";
     const gridName =
       s.grid_snap === "bar"
         ? "1 Bar"
@@ -1319,27 +1593,44 @@ export const App: React.FC = () => {
         ? "1 Beat"
         : s.grid_snap === "half_beat"
         ? "1/2 Beat"
-        : "Tự do";
+        : isVi ? "Tự do" : "Free";
     return `${presetName} • ${gridName} • ${busText}`;
   })();
 
   const runDisabledReason = isBusy
-    ? "Đang xử lý..."
+    ? isVi ? "Đang xử lý..." : "Processing..."
     : activeView === "existing"
     ? !inspectedProject
-      ? "Hãy chọn hoặc kéo thả file Project DAW trước"
+      ? isVi ? "Hãy chọn hoặc kéo thả file Project DAW trước" : "Select or drop a DAW project first"
       : ""
     : activeView === "multitrack"
     ? !inspectedMt
-      ? "Hãy chọn hoặc kéo thả thư mục WAV trước"
+      ? isVi ? "Hãy chọn hoặc kéo thả thư mục WAV trước" : "Select or drop a WAV folder first"
       : selectedMtWavPaths.length === 0
-      ? "Hãy chọn ít nhất 1 file WAV để tạo Project"
+      ? isVi ? "Hãy chọn ít nhất 1 file WAV để tạo Project" : "Select at least 1 WAV file"
       : settings.mtTargetDaws.length === 0
-      ? "Hãy chọn ít nhất 1 DAW đích ở mục Xuất dự án"
+      ? isVi ? "Hãy chọn ít nhất 1 DAW đích ở mục Xuất dự án" : "Select at least 1 target DAW"
       : ""
-    : "Chuyển sang Sắp xếp Project hoặc Tạo từ Multitrack để thực hiện";
+    : "";
 
   const canRun = !isBusy && runDisabledReason === "";
+
+  const titleBreadcrumb =
+    activeView === "existing" && inspectedProject
+      ? `${t("nav.existing")} › ${inspectedProject.project_name}`
+      : activeView === "multitrack" && inspectedMt
+      ? `${t("nav.multitrack")} › ${mtProjectName || inspectedMt.default_project_name}`
+      : activeView === "gainstage" && gsAnalysis
+      ? `${t("nav.gainstage")} › ${gsAnalysis.project_name}`
+      : activeView === "batch"
+      ? `${t("nav.batch")}${batchItems.length ? ` (${batchItems.length})` : ""}`
+      : activeView === "profiles"
+      ? t("nav.profiles")
+      : activeView === "recent"
+      ? t("nav.recent")
+      : activeView === "settings"
+      ? t("nav.settings")
+      : "";
 
   const handlePrimaryRun = () => {
     if (activeView === "existing" && inspectedProject) {
@@ -1370,13 +1661,19 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <TitleBar canGoBack={canGoBack && !isBusy} onBack={handleBack} lang={effectiveLang} />
+      <TitleBar
+        canGoBack={canGoBack && !isBusy}
+        onBack={handleBack}
+        breadcrumb={titleBreadcrumb}
+        lang={effectiveLang}
+      />
 
       <div className="app-body">
         <Sidebar
           activeView={activeView}
           onSelectView={navigateToView}
           recentCount={settings.recent.length}
+          batchCount={batchItems.length}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarOverride(!sidebarCollapsed)}
           isBusy={isBusy}
@@ -1468,8 +1765,21 @@ export const App: React.FC = () => {
               onDeleteCustomBus={handleDeleteCustomBus}
               onResetOverrides={() => setBusOverrides({})}
               onReloadSource={browseProjectFile}
+              onCloseSource={handleCloseExisting}
               onRefreshSource={handleRefreshSource}
               onOpenSourceFolder={handleOpenSourceFolder}
+              onRunPrimary={handlePrimaryRun}
+              onOpenPreview={() => setExportPreviewOpen(true)}
+              canRun={canRun}
+              runDisabledReason={runDisabledReason}
+              primaryRunLabel={
+                isVi
+                  ? `Xuất Project (${inspectedProject.tracks.length} track)`
+                  : `Export Project (${inspectedProject.tracks.length} tracks)`
+              }
+              lastOutputPath={lastOutputPath}
+              onOpenOutputFolder={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath }).catch(() => {})}
+              onOpenOutputInDaw={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath }).catch(() => {})}
               onReanalyzeAudio={inspectedProject.wav_paths.length > 0 ? handleReanalyzeAudio : undefined}
               onToggleBpmOctave={effectiveExistingBpm !== null ? handleToggleBpmOctave : undefined}
               overwriteExisting={settings.overwriteExisting}
@@ -1542,8 +1852,21 @@ export const App: React.FC = () => {
               onDeleteCustomBus={handleDeleteCustomBus}
               onResetOverrides={() => setBusOverrides({})}
               onReloadSource={browseMultitrackFolder}
+              onCloseSource={handleCloseMultitrack}
               onRefreshSource={handleRefreshSource}
               onOpenSourceFolder={handleOpenSourceFolder}
+              onRunPrimary={handlePrimaryRun}
+              onOpenPreview={() => setExportPreviewOpen(true)}
+              canRun={canRun}
+              runDisabledReason={runDisabledReason}
+              primaryRunLabel={
+                isVi
+                  ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
+                  : `Create ${settings.mtTargetDaws.length} Project(s) (${selectedMtWavPaths.length} WAV)`
+              }
+              lastOutputPath={lastOutputPath}
+              onOpenOutputFolder={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath }).catch(() => {})}
+              onOpenOutputInDaw={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath }).catch(() => {})}
               onAddWavs={handleAddWavs}
               onReanalyzeAudio={handleReanalyzeAudio}
               onToggleBpmOctave={effectiveMtBpm !== null ? handleToggleBpmOctave : undefined}
@@ -1642,6 +1965,42 @@ export const App: React.FC = () => {
               onOpenOutputFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
               onOpenInDaw={(p) => invoke("open_path_default", { path: p }).catch(() => {})}
               onOpenAdvancedSettings={() => openSettingsAt("gainstage")}
+              onCloseProject={handleCloseGainStage}
+              onOpenSourceFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
+            />
+          )}
+
+          {activeView === "batch" && (
+            <BatchQueueView
+              lang={effectiveLang}
+              items={batchItems}
+              isRunning={batchRunning}
+              activeProfileName={activeProfileName}
+              configSummary={configSummary}
+              onAddProjects={handleAddBatchProjects}
+              onAddFolders={handleAddBatchFolders}
+              onRemoveItem={(id) => setBatchItems((prev) => prev.filter((x) => x.id !== id))}
+              onClearDone={() => setBatchItems((prev) => prev.filter((x) => x.status !== "done"))}
+              onClearAll={() => setBatchItems([])}
+              onRunQueue={() => void handleRunBatchQueue()}
+              onCancelQueue={() => {
+                batchCancelRef.current = true;
+              }}
+              onOpenConfig={() => setConfigOpen(true)}
+              onOpenProfiles={() => navigateToView("profiles")}
+              onOpenFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
+              onOpenInDaw={(p) => invoke("open_path_default", { path: p }).catch(() => {})}
+            />
+          )}
+
+          {activeView === "profiles" && (
+            <ProfilesView
+              lang={effectiveLang}
+              settings={settings}
+              onApplyProfile={handleApplyProfile}
+              onSaveCustomProfile={handleSaveCustomProfile}
+              onDeleteCustomProfile={handleDeleteCustomProfile}
+              onOpenSettingsCategory={openSettingsAt}
             />
           )}
 
@@ -1649,15 +2008,27 @@ export const App: React.FC = () => {
             <div className="settings-view">
               <div className="bus-toolbar">
                 <h2 className="preview-title">{t("recent.title")}</h2>
-                {settings.recent.length > 0 && (
-                  <button
-                    className="win-btn subtle"
-                    onClick={() => updateSettings({ recent: [] })}
-                    title={effectiveLang === "vi-VN" ? "Chỉ xóa lịch sử trong Porgan, không xóa file trên ổ đĩa" : "Clear history list only (keeps files on disk)"}
-                  >
-                    {t("recent.clearAll")}
-                  </button>
-                )}
+                <div className="bus-toolbar-right">
+                  {settings.recent.length > 0 && (
+                    <input
+                      type="search"
+                      className="win-input compact"
+                      style={{ width: 220 }}
+                      placeholder={isVi ? "Lọc project gần đây..." : "Filter recent projects..."}
+                      value={recentFilter}
+                      onChange={(e) => setRecentFilter(e.target.value)}
+                    />
+                  )}
+                  {settings.recent.length > 0 && (
+                    <button
+                      className="win-btn subtle"
+                      onClick={() => updateSettings({ recent: [] })}
+                      title={isVi ? "Chỉ xóa lịch sử trong Porgan, không xóa file trên ổ đĩa" : "Clear history list only (keeps files on disk)"}
+                    >
+                      {t("recent.clearAll")}
+                    </button>
+                  )}
+                </div>
               </div>
               {settings.recent.length === 0 ? (
                 <div className="win-card settings-card">
@@ -1673,45 +2044,69 @@ export const App: React.FC = () => {
                 </div>
               ) : (
                 <div className="recent-grid">
-                  {settings.recent.map((r) => (
-                    <div key={r.output_path + r.timestamp} className="win-card recent-card">
-                      <div
-                        style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
-                        onClick={() =>
-                          r.kind === "existing"
-                            ? loadExistingProject(r.path, false)
-                            : loadMultitrack([r.path], false)
-                        }
-                      >
-                        <div className="recent-title">{r.title}</div>
-                        <div className="recent-sub" title={r.output_path}>
-                          {r.subtitle}
-                          {r.bpm ? ` • ${r.bpm} BPM` : ""} • {r.output_path}
+                  {settings.recent
+                    .filter((r) => {
+                      const q = recentFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        r.title.toLowerCase().includes(q) ||
+                        r.subtitle.toLowerCase().includes(q) ||
+                        r.output_path.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((r) => {
+                      const targetGs = r.output_path || r.path;
+                      const canGs = /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(targetGs);
+                      return (
+                        <div key={r.output_path + r.timestamp} className="win-card recent-card">
+                          <div
+                            style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
+                            onClick={() =>
+                              r.kind === "existing"
+                                ? loadExistingProject(r.path, false)
+                                : loadMultitrack([r.path], false)
+                            }
+                          >
+                            <div className="recent-title">{r.title}</div>
+                            <div className="recent-sub" title={r.output_path}>
+                              {r.subtitle}
+                              {r.bpm ? ` • ${r.bpm} BPM` : ""} • {r.output_path}
+                            </div>
+                          </div>
+                          {canGs && (
+                            <button
+                              type="button"
+                              className="win-btn compact"
+                              onClick={() => loadGainStageProject(targetGs)}
+                              title={isVi ? "Mở trong Auto Gain-Staging" : "Open in Auto Gain-Staging"}
+                            >
+                              <MeterIcon size={12} />
+                            </button>
+                          )}
+                          <button
+                            className="win-btn compact"
+                            onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
+                          >
+                            {isVi ? "Mở" : "Open"}
+                          </button>
+                          <button
+                            type="button"
+                            className="win-icon-btn recent-remove-btn"
+                            aria-label={`Remove ${r.title}`}
+                            title={isVi ? "Xóa khỏi danh sách gần đây" : "Remove from recent list"}
+                            onClick={() =>
+                              updateSettings({
+                                recent: settings.recent.filter(
+                                  (item) => !(item.output_path === r.output_path && item.timestamp === r.timestamp)
+                                ),
+                              })
+                            }
+                          >
+                            <ClearIcon size={11} />
+                          </button>
                         </div>
-                      </div>
-                      <button
-                        className="win-btn compact"
-                        onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
-                      >
-                        {effectiveLang === "vi-VN" ? "Mở" : "Open"}
-                      </button>
-                      <button
-                        type="button"
-                        className="win-icon-btn recent-remove-btn"
-                        aria-label={`Remove ${r.title}`}
-                        title={effectiveLang === "vi-VN" ? "Xóa khỏi danh sách gần đây" : "Remove from recent list"}
-                        onClick={() =>
-                          updateSettings({
-                            recent: settings.recent.filter(
-                              (item) => !(item.output_path === r.output_path && item.timestamp === r.timestamp)
-                            ),
-                          })
-                        }
-                      >
-                        <ClearIcon size={11} />
-                      </button>
-                    </div>
-                  ))}
+                      );
+                    })}
                 </div>
               )}
             </div>
@@ -1756,6 +2151,7 @@ export const App: React.FC = () => {
                 })
               }
               onOpenGainStageWorkspace={() => navigateToView("gainstage")}
+              onOpenOnboarding={() => setOnboardingOpen(true)}
             />
           )}
         </main>
@@ -1823,7 +2219,7 @@ export const App: React.FC = () => {
           {statusKind === "error" && (
             <button
               type="button"
-              className="win-btn warn-report-btn"
+              className="win-btn compact warn-report-btn"
               onClick={() =>
                 setReportModal({
                   open: true,
@@ -1836,58 +2232,104 @@ export const App: React.FC = () => {
               {t("cmd.reportIssue")}
             </button>
           )}
-          {activeView !== "settings" && (
-            <button
-              className={`win-btn subtle ${configOpen ? "active-filter" : ""}`}
-              onClick={() => setConfigOpen((v) => !v)}
-              title={`Ctrl+, • ${configSummary}`}
-            >
-              <SlidersIcon size={14} /> {t("cmd.config")}
-              {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
-            </button>
-          )}
-          <button className="win-btn subtle" onClick={() => setLogOpen(!logOpen)}>
-            <TerminalIcon size={14} /> {t("cmd.logs", { count: logs.length })}
-          </button>
-          <button
-            className="win-btn"
-            disabled={!lastOutputPath}
-            onClick={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath })}
-          >
-            <FolderIcon size={14} /> {t("cmd.openFolder")}
-          </button>
-          <button
-            className="win-btn"
-            disabled={!lastOutputPath}
-            onClick={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath })}
-          >
-            <ExternalIcon size={14} /> {t("cmd.openInDaw")}
-          </button>
-          <button
-            className="win-btn accent"
-            disabled={!canRun}
-            title={runDisabledReason || undefined}
-            onClick={handlePrimaryRun}
-          >
-            <PlayIcon size={13} />
-            {activeView === "multitrack"
-              ? inspectedMt
-                ? effectiveLang === "vi-VN"
-                  ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
-                  : `Create ${settings.mtTargetDaws.length} Project(s) (${selectedMtWavPaths.length} WAV)`
-                : effectiveLang === "vi-VN"
-                  ? "Tạo Project & Sắp xếp"
-                  : "Create & Organize Project"
-              : inspectedProject
-                ? effectiveLang === "vi-VN"
-                  ? `Xuất Project (${inspectedProject.tracks.length} track)`
-                  : `Export Project (${inspectedProject.tracks.length} tracks)`
-                : effectiveLang === "vi-VN"
-                  ? "Xuất Project đã sắp xếp"
-                  : "Export Organized Project"}
+          <button className="win-btn compact subtle" onClick={() => setLogOpen(!logOpen)}>
+            <TerminalIcon size={13} /> {t("cmd.logs", { count: logs.length })}
           </button>
         </div>
       </footer>
+
+      <ExportPreviewModal
+        open={exportPreviewOpen}
+        lang={effectiveLang}
+        mode={activeView === "multitrack" ? "multitrack" : "existing"}
+        projectName={
+          activeView === "multitrack"
+            ? mtProjectName || inspectedMt?.default_project_name || "Multitrack"
+            : inspectedProject?.project_name || ""
+        }
+        destinationSummary={
+          activeView === "multitrack"
+            ? `${settings.mtOutDir || defaultOutDir}${settings.mtCreateSubfolder ? "\\" + (mtProjectName || inspectedMt?.default_project_name || "NewProject") : ""}`
+            : settings.overwriteExisting
+            ? `${inspectedProject?.path || ""} (.bak backup)`
+            : (inspectedProject?.path || "").replace(/(\.[^.]+)$/, "_Organized$1")
+        }
+        overwriteExisting={settings.overwriteExisting}
+        targetDaws={settings.mtTargetDaws}
+        copyAudio={settings.mtCopyAudio}
+        copyBytes={selectedMtTracks.reduce((acc, t) => acc + (t.size_bytes || 0), 0)}
+        busSummary={(() => {
+          const srcTracks = activeView === "multitrack" ? selectedMtTracks : inspectedProject?.tracks || [];
+          const counts = new Map<string, number>();
+          for (const t of srcTracks) {
+            const b =
+              t.name in busOverrides
+                ? busOverrides[t.name] || "Top-Level"
+                : t.auto_bus === null || t.auto_bus === "VOCAL BUS"
+                ? settings.groupVocals
+                  ? "VOCAL BUS"
+                  : "Top-Level"
+                : t.bus || "Top-Level";
+            counts.set(b, (counts.get(b) || 0) + 1);
+          }
+          return Array.from(counts.entries()).map(([name, count]) => ({
+            name,
+            count,
+            color:
+              activeBusConfigs.find((c) => c.name === name)?.hex_color ||
+              (name === "Top-Level" ? "#F59E0B" : "#60CDFF"),
+          }));
+        })()}
+        trackCount={
+          activeView === "multitrack"
+            ? selectedMtTracks.length
+            : inspectedProject?.tracks.length || 0
+        }
+        bpm={activeView === "multitrack" ? effectiveMtBpm : effectiveExistingBpm}
+        keyLabel={audioKey ? `${audioKey.key} • ${audioKey.camelot}` : null}
+        silenceCfg={settings.silence}
+        colorChildren={settings.colorChildren}
+        detectMarkers={settings.detectMarkers}
+        sections={detectedSections}
+        onConfirm={() => {
+          setExportPreviewOpen(false);
+          handlePrimaryRun();
+        }}
+        onClose={() => setExportPreviewOpen(false)}
+      />
+
+      <FirstRunModal
+        open={onboardingOpen}
+        settings={settings}
+        defaultOutDir={defaultOutDir}
+        onComplete={({ language, profileId, mtTargetDaws, mtOutDir }) => {
+          const prof = getAllProfiles(settings).find((p) => p.id === profileId);
+          updateSettings(
+            (prev) => {
+              const base = prof ? applyProfileToSettings(prev, prof) : prev;
+              return {
+                ...base,
+                mtTargetDaws,
+                mtOutDir,
+                onboardingCompleted: true,
+                system: {
+                  ...base.system,
+                  general: {
+                    ...base.system.general,
+                    language,
+                  },
+                },
+              };
+            },
+            { immediate: true }
+          );
+          setOnboardingOpen(false);
+        }}
+        onSkip={() => {
+          updateSettings({ onboardingCompleted: true }, { immediate: true });
+          setOnboardingOpen(false);
+        }}
+      />
 
       <ConfigModal
         open={configOpen}
@@ -1938,6 +2380,11 @@ export const App: React.FC = () => {
           bpm={gsPrompt.bpm}
           markerCount={gsPrompt.markerCount}
           outputPath={gsPrompt.outputPath}
+          gainConfig={settings.gainstage}
+          exportedFiles={gsPrompt.exportedFiles}
+          summaryNote={gsPrompt.summaryNote}
+          backupPath={gsPrompt.backupPath}
+          supportsGainStage={gsPrompt.supportsGainStage}
           isBusy={isBusy}
           onOpenPreview={() => {
             const p = gsPrompt.outputPath;
@@ -1949,10 +2396,11 @@ export const App: React.FC = () => {
             setGsPrompt(null);
             await executeRunGainStage(p, { updateMarkers: true, overwrite: false });
           }}
-          onOpenInDaw={() => {
-            const p = gsPrompt.outputPath;
+          onOpenFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
+          onOpenInDaw={(p) => {
+            const target = p || gsPrompt.outputPath;
             setGsPrompt(null);
-            invoke("open_path_default", { path: p }).catch(() => {});
+            invoke("open_path_default", { path: target }).catch(() => {});
           }}
           onClose={() => setGsPrompt(null)}
         />

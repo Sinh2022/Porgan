@@ -51,6 +51,18 @@ export const GitHubReportModal: React.FC<GitHubReportModalProps> = ({
     }
   }, [open, initialKind, initialTitle, initialDescription]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !submitting) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, submitting, onClose]);
+
   if (!open) return null;
 
   const formattedLogs = logs.map((l) => `[${l.time}] [${l.level.toUpperCase()}] ${l.text}`);

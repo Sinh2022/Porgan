@@ -9,12 +9,10 @@ export interface SettingsCategoryMeta {
 
 export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
   { id: "general", titleKey: "settings.cat.general", descKey: "settings.cat.general.desc", priority: "P0" },
-  { id: "safety", titleKey: "settings.cat.safety", descKey: "settings.cat.safety.desc", priority: "P0" },
   { id: "dawExport", titleKey: "settings.cat.dawExport", descKey: "settings.cat.dawExport.desc", priority: "P0" },
   { id: "buses", titleKey: "settings.cat.buses", descKey: "settings.cat.buses.desc", priority: "P0" },
   { id: "tempo", titleKey: "settings.cat.tempo", descKey: "settings.cat.tempo.desc", priority: "P1" },
   { id: "silence", titleKey: "settings.cat.silence", descKey: "settings.cat.silence.desc", priority: "P1" },
-  { id: "markers", titleKey: "settings.cat.markers", descKey: "settings.cat.markers.desc", priority: "P1" },
   { id: "gainstage", titleKey: "settings.cat.gainstage", descKey: "settings.cat.gainstage.desc", priority: "P1" },
   { id: "compatibility", titleKey: "settings.cat.compatibility", descKey: "settings.cat.compatibility.desc", priority: "P1" },
   { id: "networkUpdates", titleKey: "settings.cat.networkUpdates", descKey: "settings.cat.networkUpdates.desc", priority: "P2" },
@@ -81,7 +79,7 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
   },
   {
     id: "overwriteExisting",
-    category: "safety",
+    category: "dawExport",
     label: "Overwrite the original project",
     key: "overwriteExisting",
     description: "Replace original project after creating and verifying a .bak backup.",
@@ -177,7 +175,7 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
   },
   {
     id: "detectMarkers",
-    category: "markers",
+    category: "tempo",
     label: "Detect song structure automatically",
     key: "detectMarkers",
     description: "Detect INTRO, VERSE, PRE, CHORUS, POST, BRIDGE, FINAL CHORUS, OUTRO markers.",

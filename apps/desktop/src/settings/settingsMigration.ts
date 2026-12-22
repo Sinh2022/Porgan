@@ -5,6 +5,7 @@ import {
   CustomBusConfig,
   GainStageConfigState,
   SilenceConfigState,
+  StudioProfile,
   SystemSettings,
 } from "../types";
 import { WRITABLE_DAW_ID_SET } from "./dawCapabilities";
@@ -146,6 +147,32 @@ function migrateSystem(raw: unknown): SystemSettings {
   };
 }
 
+function sanitizeCustomProfiles(raw: unknown, defaultGroupVocals: boolean): StudioProfile[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StudioProfile[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const p = item as Partial<StudioProfile>;
+    if (typeof p.id !== "string" || !p.id.trim() || typeof p.name !== "string" || !p.name.trim()) continue;
+    out.push({
+      id: p.id.trim(),
+      name: p.name.trim(),
+      description: typeof p.description === "string" ? p.description : "",
+      isBuiltin: false,
+      groupVocals: typeof p.groupVocals === "boolean" ? p.groupVocals : defaultGroupVocals,
+      colorChildren: typeof p.colorChildren === "boolean" ? p.colorChildren : true,
+      detectMarkers: typeof p.detectMarkers === "boolean" ? p.detectMarkers : true,
+      busConfigs: Array.isArray(p.busConfigs) ? migrateBusList(p.busConfigs, defaultGroupVocals) : undefined,
+      silence: p.silence && typeof p.silence === "object" ? migrateSilence(p.silence) : {},
+      gainstage: p.gainstage && typeof p.gainstage === "object" ? migrateGainStage(p.gainstage) : {},
+      mtTargetDaws: Array.isArray(p.mtTargetDaws)
+        ? p.mtTargetDaws.map((d) => String(d).trim().toLowerCase()).filter((d) => WRITABLE_DAW_ID_SET.has(d))
+        : undefined,
+    });
+  }
+  return out;
+}
+
 export function migrateSettings(raw: unknown, defaultOutDir = ""): MigrationResult {
   const def = createDefaultSettings(defaultOutDir);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -198,6 +225,9 @@ export function migrateSettings(raw: unknown, defaultOutDir = ""): MigrationResu
         ? (saved.windowBounds as AppSettings["windowBounds"])
         : undefined,
     recent: Array.isArray(saved.recent) ? (saved.recent as AppSettings["recent"]) : [],
+    activeProfileId: typeof saved.activeProfileId === "string" ? saved.activeProfileId : "pop_vocal",
+    customProfiles: sanitizeCustomProfiles(saved.customProfiles, effectiveGroupVocals),
+    onboardingCompleted: typeof saved.onboardingCompleted === "boolean" ? saved.onboardingCompleted : true,
   };
 
   return {

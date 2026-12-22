@@ -146,7 +146,7 @@ const BusManagerRow: React.FC<{
         <div className="st-bus-actions">
           <button
             type="button"
-            className="win-btn compact subtle"
+            className="win-btn compact st-kw-btn"
             onClick={() => setKwOpen((v) => !v)}
             title={isVi ? "Từ khóa phân loại tự động" : "Classifier keywords"}
           >
@@ -165,7 +165,7 @@ const BusManagerRow: React.FC<{
               <TrashIcon size={12} />
             </button>
           ) : isCatchAll ? (
-            <span className="cfg-bus-locked">{isVi ? "Luôn bật" : "Always on"}</span>
+            <span className="cfg-bus-locked st-bus-always-on">{isVi ? "Luôn bật" : "Always on"}</span>
           ) : (
             <button
               type="button"

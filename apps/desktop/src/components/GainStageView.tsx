@@ -9,6 +9,7 @@ import {
   SongSection,
 } from "../types";
 import {
+  ClearIcon,
   ExternalIcon,
   FolderOpenIcon,
   MeterIcon,
@@ -64,6 +65,8 @@ interface GainStageViewProps {
   onOpenOutputFolder: (path: string) => void;
   onOpenInDaw: (path: string) => void;
   onOpenAdvancedSettings?: () => void;
+  onCloseProject?: () => void;
+  onOpenSourceFolder?: (path: string) => void;
 }
 
 export const GainStageView: React.FC<GainStageViewProps> = ({
@@ -88,6 +91,8 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   onOpenOutputFolder,
   onOpenInDaw,
   onOpenAdvancedSettings,
+  onCloseProject,
+  onOpenSourceFolder,
 }) => {
   const [newMarkerBar, setNewMarkerBar] = useState("1");
   const [newMarkerLabel, setNewMarkerLabel] = useState("VERSE");
@@ -104,13 +109,13 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 
   if (!analysis) {
     return (
-      <div className="win-empty-stage">
-        <div className="win-hero-card">
-          <div className="win-hero-icon">
-            <MeterIcon size={34} />
+      <div className="empty-state">
+        <div className="win-card hero-drop-card">
+          <div className="hero-icon-badge">
+            <MeterIcon size={26} />
           </div>
-          <h2 className="win-hero-title">Auto Gain-Staging &amp; Song Structure</h2>
-          <p className="win-hero-desc">
+          <h1 className="hero-title">Auto Gain-Staging &amp; Song Structure</h1>
+          <p className="hero-desc">
             {isVi ? (
               <>
                 Kéo thả hoặc chọn file Project DAW (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) để nhận diện cấu trúc bài nhạc và cân chỉnh Clip Gain chuẩn <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
@@ -121,41 +126,47 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               </>
             )}
           </p>
-          <div className="win-hero-actions">
+          <div className="hero-actions">
             <button
               type="button"
-              className="win-btn win-btn-accent"
+              className="win-btn accent lg"
               disabled={isBusy}
               onClick={onBrowseProject}
             >
-              <MeterIcon size={14} />
+              <MeterIcon size={15} />
               <span>{isVi ? "Chọn file Project DAW..." : "Choose DAW Project..."}</span>
             </button>
           </div>
-          {supportedRecent.length > 0 && (
-            <div className="gs-recent-box">
-              <div className="gs-recent-title">{isVi ? "Mở nhanh Project vừa tạo" : "Quick Open Recent Project"}</div>
-              <div className="gs-recent-list">
-                {supportedRecent.slice(0, 4).map((r) => {
-                  const targetPath = r.output_path || r.path;
-                  return (
-                    <button
-                      key={targetPath}
-                      type="button"
-                      className="gs-recent-chip"
-                      disabled={isBusy}
-                      onClick={() => onLoadProject(targetPath)}
-                      title={targetPath}
-                    >
-                      <span className="gs-recent-name">{r.title}</span>
-                      <span className="gs-recent-sub">{r.subtitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
+
+        {supportedRecent.length > 0 && (
+          <div>
+            <div className="section-heading">
+              {isVi ? "Mở nhanh Project gần đây" : "Quick Open Recent Project"}
+            </div>
+            <div className="recent-grid">
+              {supportedRecent.slice(0, 4).map((r) => {
+                const targetPath = r.output_path || r.path;
+                return (
+                  <button
+                    key={targetPath}
+                    type="button"
+                    className="win-card recent-card"
+                    disabled={isBusy}
+                    onClick={() => onLoadProject(targetPath)}
+                    title={targetPath}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div className="recent-title">{r.title}</div>
+                      <div className="recent-sub">{r.subtitle}</div>
+                    </div>
+                    <span className="win-pill">{r.timestamp}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -222,32 +233,62 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 
   return (
     <div className="gs-workspace">
-      {/* Header Bar */}
-      <div className="stage-top-bar">
-        <div className="stage-top-left">
-          <div className="stage-title-row">
-            <h2 className="stage-title">{analysis.project_name}</h2>
-            <span className="stage-daw-pill">{analysis.daw}</span>
-            <span className="stage-meta-badge">{analysis.bpm} BPM</span>
-            <span className="stage-meta-badge">{analysis.time_sig}</span>
-            <span className="stage-meta-badge">
-              {isVi
-                ? `${analysis.tracks.length} track • ${splitTracksCount} track chia đoạn (${totalClipsCount} clip)`
-                : `${analysis.tracks.length} tracks • ${splitTracksCount} split (${totalClipsCount} clips)`}
-            </span>
+      {/* Header Bar (Unified with Organize & Multitrack) */}
+      <div className="win-card stage-import-bar">
+        <div className="preview-header-main">
+          <div className="preview-title-block">
+            <div className="preview-title-row">
+              <h2 className="preview-title" title={analysis.path}>
+                {analysis.project_name}
+              </h2>
+              <span className="win-pill accent">{analysis.daw}</span>
+              <span className="win-pill success">{analysis.bpm} BPM</span>
+              <span className="win-pill">{analysis.time_sig}</span>
+              <span className="win-pill">
+                {isVi
+                  ? `${analysis.tracks.length} track • ${splitTracksCount} chia đoạn (${totalClipsCount} clip)`
+                  : `${analysis.tracks.length} tracks • ${splitTracksCount} split (${totalClipsCount} clips)`}
+              </span>
+            </div>
           </div>
-          <div className="stage-subtitle" title={analysis.path}>
-            {analysis.path}
+          <div className="preview-header-actions">
+            <button
+              type="button"
+              className="win-icon-btn"
+              disabled={isBusy}
+              onClick={onReanalyze}
+              aria-label={isVi ? "Phân tích lại" : "Re-analyze"}
+              title={isVi ? "Phân tích lại" : "Re-analyze"}
+            >
+              <RefreshIcon size={13} />
+            </button>
+            {onOpenSourceFolder && (
+              <button
+                type="button"
+                className="win-icon-btn"
+                onClick={() => onOpenSourceFolder(analysis.path)}
+                aria-label={isVi ? "Mở thư mục nguồn" : "Open source folder"}
+                title={`${isVi ? "Mở thư mục nguồn" : "Open source folder"} (${analysis.path})`}
+              >
+                <FolderOpenIcon size={13} />
+              </button>
+            )}
+            <button type="button" className="win-btn compact" disabled={isBusy} onClick={onBrowseProject}>
+              {isVi ? "Đổi project" : "Change Project"}
+            </button>
+            {onCloseProject && (
+              <button
+                type="button"
+                className="win-icon-btn"
+                disabled={isBusy}
+                onClick={onCloseProject}
+                aria-label={isVi ? "Đóng project" : "Close project"}
+                title={isVi ? "Đóng project" : "Close project"}
+              >
+                <ClearIcon size={12} />
+              </button>
+            )}
           </div>
-        </div>
-        <div className="stage-top-actions">
-          <button type="button" className="win-btn" disabled={isBusy} onClick={onBrowseProject}>
-            {isVi ? "Đổi project" : "Change Project"}
-          </button>
-          <button type="button" className="win-btn" disabled={isBusy} onClick={onReanalyze}>
-            <RefreshIcon size={13} />
-            <span>{isVi ? "Phân tích lại" : "Re-analyze"}</span>
-          </button>
         </div>
       </div>
 
@@ -259,14 +300,41 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               ? `Cấu trúc bài nhạc (${analysis.sections.length} Marker)`
               : `Song Structure (${analysis.sections.length} Markers)`}
           </div>
-          <label className="gs-inline-check">
-            <input
-              type="checkbox"
-              checked={updateMarkers}
-              onChange={(e) => onSetUpdateMarkers(e.target.checked)}
-            />
-            <span>{isVi ? "Ghi / Đồng bộ Marker Track vào Project" : "Write / Sync Marker Track to Project"}</span>
-          </label>
+          <div className="gs-head-controls">
+            <label className="gs-inline-check">
+              <input
+                type="checkbox"
+                checked={updateMarkers}
+                onChange={(e) => onSetUpdateMarkers(e.target.checked)}
+              />
+              <span>{isVi ? "Ghi / Đồng bộ Marker Track" : "Write / Sync Marker Track"}</span>
+            </label>
+            <div className="gs-marker-add">
+              <select
+                className="gs-marker-select"
+                value={newMarkerLabel}
+                onChange={(e) => setNewMarkerLabel(e.target.value)}
+              >
+                {SECTION_LABELS.map((lbl) => (
+                  <option key={lbl} value={lbl}>
+                    {lbl}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={1}
+                className="gs-marker-bar-input"
+                value={newMarkerBar}
+                onChange={(e) => setNewMarkerBar(e.target.value)}
+                title={isVi ? "Bar bắt đầu" : "Start bar"}
+              />
+              <button type="button" className="win-btn compact subtle" onClick={handleAddSection}>
+                <PlusIcon size={11} />
+                <span>{isVi ? "Thêm" : "Add"}</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="gs-timeline-bar">
@@ -327,32 +395,6 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               )}
             </div>
           ))}
-
-          <div className="gs-marker-add">
-            <select
-              className="gs-marker-select"
-              value={newMarkerLabel}
-              onChange={(e) => setNewMarkerLabel(e.target.value)}
-            >
-              {SECTION_LABELS.map((lbl) => (
-                <option key={lbl} value={lbl}>
-                  {lbl}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              min={1}
-              className="gs-marker-bar-input"
-              value={newMarkerBar}
-              onChange={(e) => setNewMarkerBar(e.target.value)}
-              title={isVi ? "Bar bắt đầu" : "Start bar"}
-            />
-            <button type="button" className="win-btn win-btn-subtle" onClick={handleAddSection}>
-              <PlusIcon size={11} />
-              <span>{isVi ? "Thêm" : "Add"}</span>
-            </button>
-          </div>
         </div>
       </div>
 
@@ -421,15 +463,17 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           />
           <span>{isVi ? "Chống cắt giữa nốt" : "Phrase-Safe"}</span>
         </label>
-        <button type="button" className="win-btn" disabled={isBusy} onClick={onReanalyze}>
-          {isVi ? "Cập nhật xem trước" : "Refresh Preview"}
-        </button>
-        {onOpenAdvancedSettings && (
-          <button type="button" className="win-btn subtle" onClick={onOpenAdvancedSettings}>
-            <SlidersIcon size={12} />
-            <span>{isVi ? "Tham số nâng cao →" : "Advanced Settings →"}</span>
+        <div className="gs-params-actions">
+          <button type="button" className="win-btn compact" disabled={isBusy} onClick={onReanalyze}>
+            {isVi ? "Cập nhật xem trước" : "Refresh Preview"}
           </button>
-        )}
+          {onOpenAdvancedSettings && (
+            <button type="button" className="win-btn compact subtle" onClick={onOpenAdvancedSettings}>
+              <SlidersIcon size={12} />
+              <span>{isVi ? "Tham số nâng cao →" : "Advanced Settings →"}</span>
+            </button>
+          )}
+        </div>
         {gsErrs.peak_ceiling_relation && (
           <div className="st-inline-err" style={{ width: "100%" }}>
             {gsErrs.peak_ceiling_relation}
@@ -471,7 +515,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                         onToggleModeOverride(tp.track_id, effMode === "lufs" ? "peak" : "lufs")
                       }
                     >
-                      {effMode === "peak" ? "Peak -8" : "LUFS -18"}
+                      {effMode === "peak" ? `Peak ${gainConfig.target_peak_db}` : `LUFS ${gainConfig.target_lufs}`}
                     </button>
                   </td>
                   <td className="gs-td-level">

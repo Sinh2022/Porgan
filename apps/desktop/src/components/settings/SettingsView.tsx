@@ -25,9 +25,7 @@ import { DawExportSettings } from "./DawExportSettings";
 import { DiagnosticsSettings } from "./DiagnosticsSettings";
 import { GainStageSettings } from "./GainStageSettings";
 import { GeneralSettings } from "./GeneralSettings";
-import { MarkerSettings } from "./MarkerSettings";
 import { NetworkUpdatesSettings } from "./NetworkUpdatesSettings";
-import { ProjectSafetySettings } from "./ProjectSafetySettings";
 import { SilenceSettings } from "./SilenceSettings";
 import { TempoSettings } from "./TempoSettings";
 
@@ -69,6 +67,7 @@ export interface SettingsViewProps {
   onTestSound: () => void;
   onOpenReportModal: (kind: GitHubReportKind) => void;
   onOpenGainStageWorkspace: () => void;
+  onOpenOnboarding: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -101,6 +100,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTestSound,
   onOpenReportModal,
   onOpenGainStageWorkspace,
+  onOpenOnboarding,
 }) => {
   const lang = settings.system.general.language;
   const t = useMemo(() => createT(lang), [lang]);
@@ -150,8 +150,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   };
 
+  const effectiveCategory: SettingsCategoryId =
+    activeCategory === "safety"
+      ? "dawExport"
+      : activeCategory === "markers"
+      ? "tempo"
+      : activeCategory;
+
   const activeCatMeta =
-    SETTINGS_CATEGORIES.find((c) => c.id === activeCategory) || SETTINGS_CATEGORIES[0];
+    SETTINGS_CATEGORIES.find((c) => c.id === effectiveCategory) || SETTINGS_CATEGORIES[0];
 
   const saveLabel =
     saveStatus === "saving"
@@ -235,7 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <select
           className="win-select"
           aria-label="Settings Category"
-          value={activeCategory}
+          value={effectiveCategory}
           onChange={(e) => onSelectCategory(e.target.value as SettingsCategoryId)}
         >
           {SETTINGS_CATEGORIES.map((cat) => (
@@ -258,7 +265,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 key={cat.id}
                 type="button"
-                className={`io-settings-tab ${activeCategory === cat.id ? "active" : ""}`}
+                className={`io-settings-tab ${effectiveCategory === cat.id ? "active" : ""}`}
                 onClick={() => onSelectCategory(cat.id)}
               >
                 <span className="io-tab-pill" />
@@ -272,11 +279,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div ref={contentRef} className="io-settings-content">
           <div className="st-cat-header">
             <h2 className="st-cat-title">{t(activeCatMeta.titleKey)}</h2>
-            {activeCategory !== "compatibility" && (
+            {effectiveCategory !== "compatibility" && (
               <button
                 type="button"
                 className="win-btn compact subtle"
-                onClick={() => onResetCategory(activeCategory)}
+                onClick={() => onResetCategory(effectiveCategory)}
               >
                 <ResetIcon size={12} />
                 <span>{t("settings.resetCategory")}</span>
@@ -284,7 +291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          {activeCategory === "general" && (
+          {effectiveCategory === "general" && (
             <GeneralSettings
               settings={settings}
               highlightedId={highlightedId}
@@ -294,15 +301,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "safety" && (
-            <ProjectSafetySettings
-              settings={settings}
-              highlightedId={highlightedId}
-              onUpdateSettings={(p) => onUpdateSettings(p, { immediate: true })}
-            />
-          )}
-
-          {activeCategory === "dawExport" && (
+          {effectiveCategory === "dawExport" && (
             <DawExportSettings
               settings={settings}
               defaultOutDir={defaultOutDir}
@@ -311,7 +310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "buses" && (
+          {effectiveCategory === "buses" && (
             <BusSettings
               settings={settings}
               loadedTracks={loadedTracks}
@@ -324,17 +323,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "tempo" && (
+          {effectiveCategory === "tempo" && (
             <TempoSettings
               settings={settings}
               projectBpm={projectBpm}
               detectedBpm={detectedBpm}
               highlightedId={highlightedId}
               onUpdateSilence={onUpdateSilence}
+              onUpdateSettings={(p) => onUpdateSettings(p, { immediate: true })}
+              onOpenGainStageWorkspace={onOpenGainStageWorkspace}
             />
           )}
 
-          {activeCategory === "silence" && (
+          {effectiveCategory === "silence" && (
             <SilenceSettings
               settings={settings}
               highlightedId={highlightedId}
@@ -342,16 +343,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "markers" && (
-            <MarkerSettings
-              settings={settings}
-              highlightedId={highlightedId}
-              onUpdateSettings={(p) => onUpdateSettings(p, { immediate: true })}
-              onOpenGainStageWorkspace={onOpenGainStageWorkspace}
-            />
-          )}
-
-          {activeCategory === "gainstage" && (
+          {effectiveCategory === "gainstage" && (
             <GainStageSettings
               settings={settings}
               highlightedId={highlightedId}
@@ -359,9 +351,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "compatibility" && <CompatibilitySettings lang={lang} />}
+          {effectiveCategory === "compatibility" && <CompatibilitySettings lang={lang} />}
 
-          {activeCategory === "networkUpdates" && (
+          {effectiveCategory === "networkUpdates" && (
             <NetworkUpdatesSettings
               settings={settings}
               appVersion={appVersion}
@@ -370,7 +362,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           )}
 
-          {activeCategory === "diagnostics" && (
+          {effectiveCategory === "diagnostics" && (
             <DiagnosticsSettings
               settings={settings}
               engineVersion={engineVersion}
@@ -385,6 +377,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onResetAll={onResetAll}
               onUpdateSystem={updateSystem}
               onOpenReportModal={onOpenReportModal}
+              onOpenOnboarding={onOpenOnboarding}
             />
           )}
         </div>

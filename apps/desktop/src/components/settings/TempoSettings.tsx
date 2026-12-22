@@ -1,4 +1,5 @@
 import React from "react";
+import { SONG_STRUCTURE_LABELS } from "../../settings/settingsDefaults";
 import { validateBpmOverride } from "../../settings/settingsValidation";
 import { AppSettings, SilenceConfigState } from "../../types";
 import { HelpTooltip, SettingRow, ToggleSettingRow } from "./SettingRow";
@@ -9,6 +10,8 @@ interface TempoSettingsProps {
   detectedBpm: number | null;
   highlightedId: string | null;
   onUpdateSilence: (patch: Partial<SilenceConfigState>, immediate?: boolean) => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onOpenGainStageWorkspace: () => void;
 }
 
 export const TempoSettings: React.FC<TempoSettingsProps> = ({
@@ -17,6 +20,8 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
   detectedBpm,
   highlightedId,
   onUpdateSilence,
+  onUpdateSettings,
+  onOpenGainStageWorkspace,
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
   const s = settings.silence;
@@ -97,6 +102,34 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
               )}
             </div>
           </SettingRow>
+        </div>
+      </section>
+
+      <section className="st-group">
+        <h3 className="st-group-title">{isVi ? "Cấu trúc bài hát & Marker" : "Song Structure & Markers"}</h3>
+        <ToggleSettingRow
+          id="detectMarkers"
+          label={isVi ? "Tự động nhận diện cấu trúc bài hát (Markers)" : "Detect song structure automatically"}
+          description={
+            isVi
+              ? "Phân tích năng lượng & mật độ nhạc cụ để tạo Marker bám ô nhịp khi Sắp xếp Project hoặc Tạo từ Multitrack."
+              : "Analyzes multi-stem energy and arrangement density to generate Bar-aligned structure markers during Organize Project and Multitrack Create."
+          }
+          checked={settings.detectMarkers}
+          highlighted={highlightedId === "detectMarkers"}
+          onChange={(v) => onUpdateSettings({ detectMarkers: v })}
+        />
+        <div className="st-pill-wrap" style={{ marginTop: 8 }}>
+          {SONG_STRUCTURE_LABELS.map((lbl) => (
+            <span key={lbl} className="win-pill accent">
+              {lbl}
+            </span>
+          ))}
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button type="button" className="win-btn" onClick={onOpenGainStageWorkspace}>
+            {isVi ? "Mở trình chỉnh sửa Marker theo Project →" : "Open Gain-Staging Marker Timeline →"}
+          </button>
         </div>
       </section>
     </div>

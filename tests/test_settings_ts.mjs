@@ -11,7 +11,7 @@ const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "porgan-ts-test-"));
 
 try {
   execSync(
-    `npx.cmd tsc --ignoreConfig --outDir "${tmpOut}" --module commonjs --target es2022 --skipLibCheck src/types.ts src/busCatalog.ts src/i18n/locales.ts src/i18n/dictBase.ts src/i18n/dictAsia.ts src/i18n/dictEurope.ts src/i18n/dictMena.ts src/i18n.ts src/settings/dawCapabilities.ts src/settings/settingsDefaults.ts src/settings/settingsValidation.ts src/settings/settingsMigration.ts`,
+    `npx.cmd tsc --ignoreConfig --outDir "${tmpOut}" --module commonjs --target es2022 --skipLibCheck src/types.ts src/busCatalog.ts src/i18n/locales.ts src/i18n/dictBase.ts src/i18n/dictAsia.ts src/i18n/dictEurope.ts src/i18n/dictMena.ts src/i18n.ts src/settings/dawCapabilities.ts src/settings/profiles.ts src/settings/settingsDefaults.ts src/settings/settingsValidation.ts src/settings/settingsMigration.ts`,
     { cwd: desktopDir, stdio: "inherit" }
   );
 
@@ -19,6 +19,7 @@ try {
   const locales = require(path.join(tmpOut, "i18n", "locales.js"));
   const i18n = require(path.join(tmpOut, "i18n.js"));
   const caps = require(path.join(tmpOut, "settings", "dawCapabilities.js"));
+  const prof = require(path.join(tmpOut, "settings", "profiles.js"));
   const defs = require(path.join(tmpOut, "settings", "settingsDefaults.js"));
   const val = require(path.join(tmpOut, "settings", "settingsValidation.js"));
   const mig = require(path.join(tmpOut, "settings", "settingsMigration.js"));
@@ -35,15 +36,15 @@ try {
 
   const requiredNavCatKeys = [
     "nav.existing",
+    "nav.batch",
+    "nav.profiles",
     "nav.settings",
     "settings.title",
     "settings.cat.general",
-    "settings.cat.safety",
     "settings.cat.dawExport",
     "settings.cat.buses",
     "settings.cat.tempo",
     "settings.cat.silence",
-    "settings.cat.markers",
     "settings.cat.gainstage",
     "settings.cat.compatibility",
     "settings.cat.networkUpdates",
@@ -61,7 +62,7 @@ try {
   assert.equal(caps.WRITABLE_DAW_IDS.length, 8);
   assert.equal(caps.DAW_CAPABILITIES.some((d) => d.id.includes("protools")), false);
 
-  // 3. Migration v0..v6 -> v7 strips protools, preserves recent & valid 0s
+  // 3. Migration v0..v7 -> v8 strips protools, preserves recent & valid 0s, sets onboardingCompleted
   const legacyRaw = {
     schemaVersion: 5,
     mtTargetDaws: ["nuendo", "protools", "reaper"],
@@ -70,7 +71,9 @@ try {
     recent: [{ kind: "existing", title: "Demo", subtitle: "Nuendo", path: "a.npr", output_path: "a_Organized.npr", bpm: 120, timestamp: "12:00:00" }],
   };
   const m = mig.migrateSettings(legacyRaw, "C:\\Projects");
-  assert.equal(m.settings.schemaVersion, 7);
+  assert.equal(m.settings.schemaVersion, 8);
+  assert.equal(m.settings.onboardingCompleted, true);
+  assert.equal(mig.migrateSettings(null, "C:\\Projects").settings.onboardingCompleted, false);
   assert.deepEqual(m.settings.mtTargetDaws, ["nuendo", "reaper"]);
   assert.equal(m.settings.silence.fade_in_ms, 0);
   assert.equal(m.settings.silence.pad_pre_sec, 0.05);
@@ -118,17 +121,29 @@ try {
   assert.equal(afterBusReset.quickRunOnDrop, true, "Buses reset must not mutate quickRunOnDrop");
   assert.equal(afterBusReset.detectMarkers, false, "Buses reset must not mutate detectMarkers");
 
-  const afterMarkerReset = defs.resetCategorySettings(modified, "markers", "C:\\Default");
-  assert.equal(afterMarkerReset.detectMarkers, true);
-  assert.equal(afterMarkerReset.colorChildren, false, "Markers reset must not mutate colorChildren");
-  assert.equal(afterMarkerReset.quickRunOnDrop, true, "Markers reset must not mutate quickRunOnDrop");
+  const afterDawReset = defs.resetCategorySettings(modified, "dawExport", "C:\\Default");
+  assert.equal(afterDawReset.overwriteExisting, false);
+
+  const afterTempoReset = defs.resetCategorySettings(modified, "tempo", "C:\\Default");
+  assert.equal(afterTempoReset.detectMarkers, true);
+  assert.equal(afterTempoReset.colorChildren, false, "Tempo reset must not mutate colorChildren");
+  assert.equal(afterTempoReset.quickRunOnDrop, true, "Tempo reset must not mutate quickRunOnDrop");
 
   const afterReset = defs.resetAllPreferences(modified, "C:\\Default", true);
   assert.deepEqual(afterReset.mtTargetDaws, ["nuendo", "flstudio"]);
   assert.equal(afterReset.overwriteExisting, false);
   assert.equal(afterReset.recent.length, 1);
 
-  console.log("[PASS] test_settings_ts (36 languages native coverage, migration v0-v6->v7, validation, reset scopes)");
+  // 7. Studio Profiles
+  assert.equal(prof.BUILTIN_PROFILES.length, 4);
+  const applied = prof.applyProfileToSettings(defs.createDefaultSettings("C:\\Default"), prof.BUILTIN_PROFILES[1]);
+  assert.equal(applied.activeProfileId, "rock_band");
+  assert.equal(applied.silence.preset, "tight");
+  const snap = prof.createCustomProfileFromSettings("My Mix", "Test", applied);
+  assert.ok(snap.id.startsWith("custom_"));
+  assert.equal(snap.name, "My Mix");
+
+  console.log("[PASS] test_settings_ts (36 languages, schema v8 migration, profiles, validation, consolidated reset scopes)");
 } finally {
   fs.rmSync(tmpOut, { recursive: true, force: true });
 }

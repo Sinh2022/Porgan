@@ -201,6 +201,54 @@ export const MeterIcon: React.FC<IconProps> = ({ size = 16, className }) => (
   </svg>
 );
 
+export const QueueIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg width={size} height={size} viewBox="0 0 20 20" fill="none" className={className}>
+    <path
+      d="M3.5 5.5H13.5M3.5 10H11.5M3.5 14.5H9.5"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+    <path
+      d="M13.5 11.2L17 13.5L13.5 15.8V11.2Z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
+export const TemplateIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg width={size} height={size} viewBox="0 0 20 20" fill="none" className={className}>
+    <rect x="3" y="3.5" width="6" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.35" />
+    <rect x="11" y="3.5" width="6" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.35" />
+    <rect x="3" y="11" width="6" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.35" />
+    <rect x="11" y="11" width="6" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.35" />
+  </svg>
+);
+
+export const EyeIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M1.5 8C2.9 5.2 5.25 3.75 8 3.75C10.75 3.75 13.1 5.2 14.5 8C13.1 10.8 10.75 12.25 8 12.25C5.25 12.25 2.9 10.8 1.5 8Z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />
+    <circle cx="8" cy="8" r="2" stroke="currentColor" strokeWidth="1.3" />
+  </svg>
+);
+
+export const SparklesIcon: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 2L9.2 5.6L12.8 6.8L9.2 8L8 11.6L6.8 8L3.2 6.8L6.8 5.6L8 2Z"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinejoin="round"
+    />
+    <path d="M12.5 11V14M11 12.5H14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+  </svg>
+);
+
 export const WinMinIcon: React.FC = () => (
   <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5H9" stroke="currentColor" strokeWidth="1" /></svg>
 );

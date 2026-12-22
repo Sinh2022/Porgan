@@ -4,9 +4,12 @@ import { BusDef, CustomBusConfig, LanguageCode, SongSection, TrackItem } from ".
 import {
   ClearIcon,
   EditIcon,
+  ExternalIcon,
+  EyeIcon,
   FolderIcon,
   FolderOpenIcon,
   GripIcon,
+  PlayIcon,
   PlusIcon,
   RefreshIcon,
   ResetIcon,
@@ -47,8 +50,17 @@ interface BusPreviewBoardProps {
   onDeleteCustomBus: (id: string) => void;
   onResetOverrides: () => void;
   onReloadSource: () => void;
+  onCloseSource?: () => void;
   onRefreshSource: () => void;
   onOpenSourceFolder: () => void;
+  onRunPrimary?: () => void;
+  onOpenPreview?: () => void;
+  canRun?: boolean;
+  runDisabledReason?: string;
+  primaryRunLabel?: string;
+  lastOutputPath?: string | null;
+  onOpenOutputFolder?: () => void;
+  onOpenOutputInDaw?: () => void;
   onAddWavs?: () => void;
   onReanalyzeAudio?: () => void;
   onToggleBpmOctave?: () => void;
@@ -146,8 +158,17 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   onDeleteCustomBus,
   onResetOverrides,
   onReloadSource,
+  onCloseSource,
   onRefreshSource,
   onOpenSourceFolder,
+  onRunPrimary,
+  onOpenPreview,
+  canRun = false,
+  runDisabledReason = "",
+  primaryRunLabel = "",
+  lastOutputPath = null,
+  onOpenOutputFolder,
+  onOpenOutputInDaw,
   onAddWavs,
   onReanalyzeAudio,
   onToggleBpmOctave,
@@ -556,7 +577,11 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               {mode === "existing" ? (
                 <>
                   <span className="win-pill accent">{dawBadge}</span>
-                  <span className="win-pill">{tracks.length} track</span>
+                  <span className="win-pill">
+                    {isVi
+                      ? `${tracks.length} track`
+                      : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`}
+                  </span>
                 </>
               ) : (
                 <span className={`win-pill ${selectedCount === 0 ? "warn" : "accent"}`}>
@@ -565,7 +590,9 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               )}
 
               {analysisLoading ? (
-                <span className="win-pill">Đang đo BPM &amp; Key...</span>
+                <span className="win-pill">
+                  {isVi ? "Đang đo BPM & Key..." : "Detecting BPM & Key..."}
+                </span>
               ) : (
                 <>
                   {bpm !== null && (
@@ -574,14 +601,16 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                       className={`win-pill bpm-pill ${bpmIsDefault ? "warn" : "success"}`}
                       disabled={isBusy || !onReanalyzeAudio || (mode === "multitrack" && selectedCount === 0)}
                       onClick={onReanalyzeAudio}
-                      aria-label="Đo lại BPM và Key"
+                      aria-label={isVi ? "Đo lại BPM và Key" : "Re-analyze BPM & Key"}
                       title={
                         onReanalyzeAudio
-                          ? `Bấm để đo lại BPM & Key${bpmConfidence ? ` (Tin cậy ${Math.round(bpmConfidence * 100)}%)` : ""}`
+                          ? isVi
+                            ? `Bấm để đo lại BPM & Key${bpmConfidence ? ` (Tin cậy ${Math.round(bpmConfidence * 100)}%)` : ""}`
+                            : `Click to re-analyze BPM & Key${bpmConfidence ? ` (${Math.round(bpmConfidence * 100)}% confidence)` : ""}`
                           : undefined
                       }
                     >
-                      {bpm.toFixed(1)} BPM{bpmIsDefault ? " (Mặc định)" : ""}
+                      {bpm.toFixed(1)} BPM{bpmIsDefault ? (isVi ? " (Mặc định)" : " (Default)") : ""}
                       {onReanalyzeAudio && <RefreshIcon size={10} />}
                     </button>
                   )}
@@ -648,6 +677,18 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             <button type="button" className="win-btn compact" disabled={isBusy} onClick={onReloadSource}>
               {isVi ? "Đổi nguồn" : "Change Source"}
             </button>
+            {onCloseSource && (
+              <button
+                type="button"
+                className="win-icon-btn"
+                disabled={isBusy}
+                onClick={onCloseSource}
+                aria-label={isVi ? "Đóng project hiện tại" : "Close current project"}
+                title={isVi ? "Đóng project hiện tại" : "Close current project"}
+              >
+                <ClearIcon size={12} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -771,7 +812,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                     disabled={isBusy}
                     onClick={() => onSetTracksIncluded?.(filteredKeys, false)}
                   >
-                    Bỏ {filteredKeys.length} mục lọc
+                    {isVi ? `Bỏ ${filteredKeys.length} mục lọc` : `Uncheck ${filteredKeys.length}`}
                   </button>
                   <button
                     type="button"
@@ -784,7 +825,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                       onSetTracksIncluded?.(rest, false);
                     }}
                   >
-                    Chỉ giữ {filteredKeys.length} mục lọc
+                    {isVi ? `Chỉ giữ ${filteredKeys.length} mục lọc` : `Keep only ${filteredKeys.length}`}
                   </button>
                 </>
               )}
@@ -1289,6 +1330,17 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   );
                 })}
               </div>
+              {configSummary && onOpenConfig && (
+                <button
+                  type="button"
+                  className="win-pill bpm-pill"
+                  style={{ marginLeft: "auto" }}
+                  onClick={onOpenConfig}
+                  title={isVi ? "Mở Cấu hình nhanh (Ctrl+,)" : "Open Quick Settings (Ctrl+,)"}
+                >
+                  {configSummary}
+                </button>
+              )}
             </div>
 
             <div className="mt-dest-bar">
@@ -1307,6 +1359,41 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 DAW đích" : "Select at least 1 DAW"}</span>
                 )}
               </div>
+              <div className="export-cta-group">
+                {lastOutputPath && onOpenOutputFolder && (
+                  <button type="button" className="win-btn compact" disabled={isBusy} onClick={onOpenOutputFolder}>
+                    <FolderOpenIcon size={12} /> {isVi ? "Mở thư mục" : "Open Folder"}
+                  </button>
+                )}
+                {lastOutputPath && onOpenOutputInDaw && (
+                  <button type="button" className="win-btn compact" disabled={isBusy} onClick={onOpenOutputInDaw}>
+                    <ExternalIcon size={12} /> {isVi ? "Mở DAW" : "Open in DAW"}
+                  </button>
+                )}
+                {onOpenPreview && (
+                  <button
+                    type="button"
+                    className="win-btn compact"
+                    disabled={!canRun}
+                    onClick={onOpenPreview}
+                    title={isVi ? "Xem trước thay đổi trước khi tạo" : "Preview changes before creating"}
+                  >
+                    <EyeIcon size={13} /> {isVi ? "Xem trước" : "Preview"}
+                  </button>
+                )}
+                {onRunPrimary && (
+                  <button
+                    type="button"
+                    className="win-btn win-btn-accent"
+                    disabled={!canRun}
+                    title={runDisabledReason || undefined}
+                    onClick={onRunPrimary}
+                  >
+                    <PlayIcon size={12} />
+                    <span>{primaryRunLabel}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </>
         ) : (
@@ -1315,11 +1402,11 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             <span className="existing-export-path" title={subtitle}>
               {overwriteExisting
                 ? isVi
-                  ? `Ghi đè trực tiếp file gốc (+ tự tạo bản sao lưu .bak): ${subtitle}`
-                  : `Overwrite original (+ .bak backup): ${subtitle}`
+                  ? `Ghi đè trực tiếp file gốc (+ .bak): ${subtitle}`
+                  : `Overwrite original (+ .bak): ${subtitle}`
                 : isVi
-                  ? `Xuất bản mới (_Organized) cạnh file gốc: ${subtitle}`
-                  : `Export copy (_Organized) alongside original: ${subtitle}`}
+                  ? `Xuất bản mới (_Organized): ${subtitle}`
+                  : `Export copy (_Organized): ${subtitle}`}
             </span>
             {onToggleOverwrite && (
               <label
@@ -1332,19 +1419,54 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   checked={overwriteExisting}
                   onChange={(e) => onToggleOverwrite(e.target.checked)}
                 />
-                <span>{isVi ? "Ghi đè gốc (.bak)" : "Overwrite (.bak)"}</span>
+                <span>{isVi ? "Ghi đè (.bak)" : "Overwrite (.bak)"}</span>
               </label>
             )}
-            {configSummary && onOpenConfig && (
-              <button
-                type="button"
-                className="win-pill bpm-pill"
-                onClick={onOpenConfig}
-                title="Mở hộp thoại Cấu hình xử lý (Ctrl+,)"
-              >
-                {configSummary}
-              </button>
-            )}
+            <div className="export-cta-group">
+              {configSummary && onOpenConfig && (
+                <button
+                  type="button"
+                  className="win-pill bpm-pill"
+                  onClick={onOpenConfig}
+                  title={isVi ? "Mở Cấu hình nhanh (Ctrl+,)" : "Open Quick Settings (Ctrl+,)"}
+                >
+                  {configSummary}
+                </button>
+              )}
+              {lastOutputPath && onOpenOutputFolder && (
+                <button type="button" className="win-btn compact" disabled={isBusy} onClick={onOpenOutputFolder}>
+                  <FolderOpenIcon size={12} /> {isVi ? "Mở thư mục" : "Open Folder"}
+                </button>
+              )}
+              {lastOutputPath && onOpenOutputInDaw && (
+                <button type="button" className="win-btn compact" disabled={isBusy} onClick={onOpenOutputInDaw}>
+                  <ExternalIcon size={12} /> {isVi ? "Mở DAW" : "Open in DAW"}
+                </button>
+              )}
+              {onOpenPreview && (
+                <button
+                  type="button"
+                  className="win-btn compact"
+                  disabled={!canRun}
+                  onClick={onOpenPreview}
+                  title={isVi ? "Xem trước thay đổi trước khi xuất" : "Preview changes before exporting"}
+                >
+                  <EyeIcon size={13} /> {isVi ? "Xem trước" : "Preview"}
+                </button>
+              )}
+              {onRunPrimary && (
+                <button
+                  type="button"
+                  className="win-btn win-btn-accent"
+                  disabled={!canRun}
+                  title={runDisabledReason || undefined}
+                  onClick={onRunPrimary}
+                >
+                  <PlayIcon size={12} />
+                  <span>{primaryRunLabel}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1382,7 +1504,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             })}
           {hiddenEmptyBuiltins.length > 0 && (
             <>
-              <div className="bus-picker-divider">Nhóm nhạc cụ khác</div>
+              <div className="bus-picker-divider">{isVi ? "Nhóm nhạc cụ khác" : "Other Bus Groups"}</div>
               {hiddenEmptyBuiltins.map((hb) => {
                 const isActive = (pickerState.track.bus ?? null) === hb.name;
                 return (

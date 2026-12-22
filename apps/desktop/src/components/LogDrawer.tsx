@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { createT } from "../i18n";
 import { GitHubReportKind, LanguageCode, LogEntry } from "../types";
 
@@ -19,6 +19,18 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
   onClear,
   onClose,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   const t = createT(lang);
 
