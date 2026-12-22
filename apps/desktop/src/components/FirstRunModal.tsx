@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { SUPPORTED_LANGUAGES } from "../i18n/locales";
 import { WRITABLE_DAW_CAPABILITIES } from "../settings/dawCapabilities";
-import { BUILTIN_PROFILES } from "../settings/profiles";
 import { AppSettings, LanguageCode } from "../types";
 import { ClearIcon, FolderIcon, SparklesIcon } from "./Icons";
 
@@ -12,7 +11,6 @@ interface FirstRunModalProps {
   defaultOutDir: string;
   onComplete: (patch: {
     language: LanguageCode;
-    profileId: string;
     mtTargetDaws: string[];
     mtOutDir: string;
   }) => void;
@@ -27,7 +25,6 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
   onSkip,
 }) => {
   const [language, setLanguage] = useState<LanguageCode>(settings.system.general.language);
-  const [profileId, setProfileId] = useState<string>(settings.activeProfileId || "pop_vocal");
   const [targetDaws, setTargetDaws] = useState<string[]>(
     settings.mtTargetDaws.length > 0 ? settings.mtTargetDaws : ["nuendo"]
   );
@@ -36,7 +33,6 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
   useEffect(() => {
     if (open) {
       setLanguage(settings.system.general.language);
-      setProfileId(settings.activeProfileId || "pop_vocal");
       setTargetDaws(settings.mtTargetDaws.length > 0 ? settings.mtTargetDaws : ["nuendo"]);
       setOutDir(settings.mtOutDir || defaultOutDir);
     }
@@ -141,25 +137,6 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
 
           <div className="onboard-sec">
             <label className="onboard-lbl">
-              {isVi ? "Chọn mẫu Studio khởi đầu" : "Starter Studio Profile"}
-            </label>
-            <div className="onboard-prof-grid">
-              {BUILTIN_PROFILES.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`onboard-prof-card ${profileId === p.id ? "active" : ""}`}
-                  onClick={() => setProfileId(p.id)}
-                >
-                  <div className="onboard-prof-name">{p.name}</div>
-                  <div className="onboard-prof-desc">{p.description}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="onboard-sec">
-            <label className="onboard-lbl">
               {isVi ? "DAW đích chính của bạn" : "Primary Target DAW(s)"}
             </label>
             <div className="mt-daw-chips">
@@ -191,7 +168,6 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
             onClick={() =>
               onComplete({
                 language,
-                profileId,
                 mtTargetDaws: targetDaws,
                 mtOutDir: outDir.trim() || defaultOutDir,
               })

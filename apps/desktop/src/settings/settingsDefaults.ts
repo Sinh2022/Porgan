@@ -7,7 +7,7 @@ import {
   SystemSettings,
 } from "../types";
 
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 9;
 
 export const SONG_STRUCTURE_LABELS = [
   "INTRO",
@@ -181,8 +181,10 @@ export function createDefaultSettings(defaultOutDir = ""): AppSettings {
     gainstage: { ...DEFAULT_GAINSTAGE },
     system: JSON.parse(JSON.stringify(DEFAULT_SYSTEM_SETTINGS)) as SystemSettings,
     recent: [],
-    activeProfileId: "pop_vocal",
-    customProfiles: [],
+    defaultTemplates: {},
+    customTemplateDirs: [],
+    pinnedTemplates: [],
+    includeFactoryTemplates: false,
     onboardingCompleted: false,
   };
 }
@@ -218,6 +220,7 @@ export function resetCategorySettings(
         mtCreateSubfolder: def.mtCreateSubfolder,
         mtCopyAudio: def.mtCopyAudio,
         mtTargetDaws: [...def.mtTargetDaws],
+        defaultTemplates: {},
         overwriteExisting: def.overwriteExisting,
       };
     case "buses":
@@ -289,7 +292,8 @@ export function resetAllPreferences(
     ...def,
     windowBounds: current.windowBounds,
     recent: preserveRecent ? [...(current.recent || [])] : [],
-    customProfiles: current.customProfiles || [],
+    customTemplateDirs: current.customTemplateDirs || [],
+    pinnedTemplates: current.pinnedTemplates || [],
     onboardingCompleted: true,
   };
 }

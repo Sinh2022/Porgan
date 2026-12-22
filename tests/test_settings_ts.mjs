@@ -11,7 +11,7 @@ const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "porgan-ts-test-"));
 
 try {
   execSync(
-    `npx.cmd tsc --ignoreConfig --outDir "${tmpOut}" --module commonjs --target es2022 --skipLibCheck src/types.ts src/busCatalog.ts src/i18n/locales.ts src/i18n/dictBase.ts src/i18n/dictAsia.ts src/i18n/dictEurope.ts src/i18n/dictMena.ts src/i18n.ts src/settings/dawCapabilities.ts src/settings/profiles.ts src/settings/settingsDefaults.ts src/settings/settingsValidation.ts src/settings/settingsMigration.ts`,
+    `npx.cmd tsc --ignoreConfig --outDir "${tmpOut}" --module commonjs --target es2022 --skipLibCheck src/types.ts src/busCatalog.ts src/i18n/locales.ts src/i18n/dictBase.ts src/i18n/dictAsia.ts src/i18n/dictEurope.ts src/i18n/dictMena.ts src/i18n.ts src/settings/dawCapabilities.ts src/settings/settingsDefaults.ts src/settings/settingsValidation.ts src/settings/settingsMigration.ts`,
     { cwd: desktopDir, stdio: "inherit" }
   );
 
@@ -19,7 +19,6 @@ try {
   const locales = require(path.join(tmpOut, "i18n", "locales.js"));
   const i18n = require(path.join(tmpOut, "i18n.js"));
   const caps = require(path.join(tmpOut, "settings", "dawCapabilities.js"));
-  const prof = require(path.join(tmpOut, "settings", "profiles.js"));
   const defs = require(path.join(tmpOut, "settings", "settingsDefaults.js"));
   const val = require(path.join(tmpOut, "settings", "settingsValidation.js"));
   const mig = require(path.join(tmpOut, "settings", "settingsMigration.js"));
@@ -35,9 +34,9 @@ try {
   assert.equal(i18n.createT("ja-JP")("settings.title"), "設定");
 
   const requiredNavCatKeys = [
+    "nav.multitrack",
     "nav.existing",
-    "nav.batch",
-    "nav.profiles",
+    "nav.templates",
     "nav.settings",
     "settings.title",
     "settings.cat.general",
@@ -71,7 +70,7 @@ try {
     recent: [{ kind: "existing", title: "Demo", subtitle: "Nuendo", path: "a.npr", output_path: "a_Organized.npr", bpm: 120, timestamp: "12:00:00" }],
   };
   const m = mig.migrateSettings(legacyRaw, "C:\\Projects");
-  assert.equal(m.settings.schemaVersion, 8);
+  assert.equal(m.settings.schemaVersion, 9);
   assert.equal(m.settings.onboardingCompleted, true);
   assert.equal(mig.migrateSettings(null, "C:\\Projects").settings.onboardingCompleted, false);
   assert.deepEqual(m.settings.mtTargetDaws, ["nuendo", "reaper"]);
@@ -134,16 +133,28 @@ try {
   assert.equal(afterReset.overwriteExisting, false);
   assert.equal(afterReset.recent.length, 1);
 
-  // 7. Studio Profiles
-  assert.equal(prof.BUILTIN_PROFILES.length, 4);
-  const applied = prof.applyProfileToSettings(defs.createDefaultSettings("C:\\Default"), prof.BUILTIN_PROFILES[1]);
-  assert.equal(applied.activeProfileId, "rock_band");
-  assert.equal(applied.silence.preset, "tight");
-  const snap = prof.createCustomProfileFromSettings("My Mix", "Test", applied);
-  assert.ok(snap.id.startsWith("custom_"));
-  assert.equal(snap.name, "My Mix");
+  // 7. Native DAW Templates Settings (schema v9)
+  const tplMig = mig.migrateSettings({
+    schemaVersion: 8,
+    defaultTemplates: { nuendo: "C:\\Templates\\Master.npr", protools: "C:\\Bad.ptx", ableton: "" },
+    customTemplateDirs: ["C:\\MyTemplates", "c:\\mytemplates", " "],
+    pinnedTemplates: ["C:\\T\\A.npr", "c:\\t\\a.npr"],
+    includeFactoryTemplates: true,
+    activeProfileId: "pop_vocal",
+  }, "C:\\Projects");
+  assert.deepEqual(tplMig.settings.defaultTemplates, { nuendo: "C:\\Templates\\Master.npr" });
+  assert.deepEqual(tplMig.settings.customTemplateDirs, ["C:\\MyTemplates"]);
+  assert.deepEqual(tplMig.settings.pinnedTemplates, ["C:\\T\\A.npr"]);
+  assert.equal(tplMig.settings.includeFactoryTemplates, true);
 
-  console.log("[PASS] test_settings_ts (36 languages, schema v8 migration, profiles, validation, consolidated reset scopes)");
+  const afterDawTplReset = defs.resetCategorySettings(tplMig.settings, "dawExport", "C:\\Default");
+  assert.deepEqual(afterDawTplReset.defaultTemplates, {});
+
+  const afterAllReset = defs.resetAllPreferences(tplMig.settings, "C:\\Default", true);
+  assert.deepEqual(afterAllReset.customTemplateDirs, ["C:\\MyTemplates"]);
+  assert.deepEqual(afterAllReset.pinnedTemplates, ["C:\\T\\A.npr"]);
+
+  console.log("[PASS] test_settings_ts (36 languages, schema v9 migration, templates, validation, consolidated reset scopes)");
 } finally {
   fs.rmSync(tmpOut, { recursive: true, force: true });
 }

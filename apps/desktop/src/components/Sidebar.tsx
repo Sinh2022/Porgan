@@ -1,13 +1,13 @@
 import React from "react";
 import { createT } from "../i18n";
 import { AppView, LanguageCode } from "../types";
-import { ClockIcon, LayersIcon, MenuIcon, MeterIcon, MusicNoteIcon, QueueIcon, SettingsIcon, TemplateIcon } from "./Icons";
+import { ClockIcon, LayersIcon, MenuIcon, MusicNoteIcon, SettingsIcon, TemplateIcon } from "./Icons";
 
 interface SidebarProps {
   activeView: AppView;
   onSelectView: (v: AppView) => void;
   recentCount: number;
-  batchCount?: number;
+  templateCount?: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   isBusy?: boolean;
@@ -18,7 +18,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onSelectView,
   recentCount,
-  batchCount = 0,
+  templateCount = 0,
   collapsed,
   onToggleCollapse,
   isBusy = false,
@@ -26,11 +26,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const t = createT(lang);
   const topItems: { id: AppView; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: "existing", label: t("nav.existing"), icon: <LayersIcon size={16} /> },
     { id: "multitrack", label: t("nav.multitrack"), icon: <MusicNoteIcon size={16} /> },
-    { id: "gainstage", label: t("nav.gainstage"), icon: <MeterIcon size={16} /> },
-    { id: "batch", label: t("nav.batch"), icon: <QueueIcon size={16} />, badge: batchCount || undefined },
-    { id: "profiles", label: t("nav.profiles"), icon: <TemplateIcon size={16} /> },
+    { id: "existing", label: t("nav.existing"), icon: <LayersIcon size={16} /> },
+    { id: "templates", label: t("nav.templates"), icon: <TemplateIcon size={16} />, badge: templateCount || undefined },
     { id: "recent", label: t("nav.recent"), icon: <ClockIcon size={16} />, badge: recentCount || undefined },
   ];
 

@@ -5,7 +5,6 @@ import {
   CustomBusConfig,
   GainStageConfigState,
   SilenceConfigState,
-  StudioProfile,
   SystemSettings,
 } from "../types";
 import { WRITABLE_DAW_ID_SET } from "./dawCapabilities";
@@ -147,28 +146,34 @@ function migrateSystem(raw: unknown): SystemSettings {
   };
 }
 
-function sanitizeCustomProfiles(raw: unknown, defaultGroupVocals: boolean): StudioProfile[] {
+function sanitizeDefaultTemplates(raw: unknown): Record<string, string | null> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const dawId = String(k || "").trim().toLowerCase();
+    if (!WRITABLE_DAW_ID_SET.has(dawId)) continue;
+    if (v === null) {
+      out[dawId] = null;
+    } else if (typeof v === "string" && v.trim()) {
+      out[dawId] = v.trim();
+    }
+  }
+  return out;
+}
+
+function sanitizeStringList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
-  const out: StudioProfile[] = [];
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const item of raw) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const p = item as Partial<StudioProfile>;
-    if (typeof p.id !== "string" || !p.id.trim() || typeof p.name !== "string" || !p.name.trim()) continue;
-    out.push({
-      id: p.id.trim(),
-      name: p.name.trim(),
-      description: typeof p.description === "string" ? p.description : "",
-      isBuiltin: false,
-      groupVocals: typeof p.groupVocals === "boolean" ? p.groupVocals : defaultGroupVocals,
-      colorChildren: typeof p.colorChildren === "boolean" ? p.colorChildren : true,
-      detectMarkers: typeof p.detectMarkers === "boolean" ? p.detectMarkers : true,
-      busConfigs: Array.isArray(p.busConfigs) ? migrateBusList(p.busConfigs, defaultGroupVocals) : undefined,
-      silence: p.silence && typeof p.silence === "object" ? migrateSilence(p.silence) : {},
-      gainstage: p.gainstage && typeof p.gainstage === "object" ? migrateGainStage(p.gainstage) : {},
-      mtTargetDaws: Array.isArray(p.mtTargetDaws)
-        ? p.mtTargetDaws.map((d) => String(d).trim().toLowerCase()).filter((d) => WRITABLE_DAW_ID_SET.has(d))
-        : undefined,
-    });
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+    }
   }
   return out;
 }
@@ -225,8 +230,10 @@ export function migrateSettings(raw: unknown, defaultOutDir = ""): MigrationResu
         ? (saved.windowBounds as AppSettings["windowBounds"])
         : undefined,
     recent: Array.isArray(saved.recent) ? (saved.recent as AppSettings["recent"]) : [],
-    activeProfileId: typeof saved.activeProfileId === "string" ? saved.activeProfileId : "pop_vocal",
-    customProfiles: sanitizeCustomProfiles(saved.customProfiles, effectiveGroupVocals),
+    defaultTemplates: sanitizeDefaultTemplates(saved.defaultTemplates),
+    customTemplateDirs: sanitizeStringList(saved.customTemplateDirs),
+    pinnedTemplates: sanitizeStringList(saved.pinnedTemplates),
+    includeFactoryTemplates: typeof saved.includeFactoryTemplates === "boolean" ? saved.includeFactoryTemplates : false,
     onboardingCompleted: typeof saved.onboardingCompleted === "boolean" ? saved.onboardingCompleted : true,
   };
 

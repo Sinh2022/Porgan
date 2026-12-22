@@ -8,8 +8,8 @@ import {
   getFallbackBusName,
 } from "./busCatalog";
 import { BusPreviewBoard } from "./components/BusPreviewBoard";
-import { BatchQueueView } from "./components/BatchQueueView";
 import { ConfigModal } from "./components/ConfigModal";
+import { DawTemplatesView } from "./components/DawTemplatesView";
 import { ExportPreviewModal } from "./components/ExportPreviewModal";
 import { FirstRunModal } from "./components/FirstRunModal";
 import { GainStagePromptModal } from "./components/GainStagePromptModal";
@@ -17,12 +17,10 @@ import { GainStageView } from "./components/GainStageView";
 import { GitHubReportModal } from "./components/GitHubReportModal";
 import { ClearIcon, FolderIcon, LayersIcon, MeterIcon, MusicNoteIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
 import { LogDrawer } from "./components/LogDrawer";
-import { ProfilesView } from "./components/ProfilesView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { createT, getLanguageMeta } from "./i18n";
-import { applyProfileToSettings, createCustomProfileFromSettings, getAllProfiles } from "./settings/profiles";
 import { DEFAULT_SYSTEM_SETTINGS } from "./settings/settingsDefaults";
 import { validateBpmOverride, validateGainStageConfig, validateSilenceConfig } from "./settings/settingsValidation";
 import { useSettingsStore } from "./settings/useSettingsStore";
@@ -30,9 +28,9 @@ import {
   AppSettings,
   AppView,
   AudioAnalysisResult,
-  BatchQueueItem,
   CreateResult,
   CustomBusConfig,
+  DawTemplateItem,
   EngineProgress,
   GainStageAnalysis,
   GainStageConfigState,
@@ -42,11 +40,12 @@ import {
   InspectedProject,
   LanguageCode,
   LogEntry,
+  OrganizeMode,
   OrganizeResult,
   SettingsCategoryId,
   SilenceConfigState,
   SongSection,
-  StudioProfile,
+  TemplateDiscoveryResult,
   TrackItem,
 } from "./types";
 
@@ -101,7 +100,7 @@ function nowTimeStr(): string {
 }
 
 export const App: React.FC = () => {
-  const [activeView, setActiveView] = useState<AppView>("existing");
+  const [activeView, setActiveView] = useState<AppView>("multitrack");
   const [defaultOutDir, setDefaultOutDir] = useState<string>("");
   const [engineVersion, setEngineVersion] = useState<string>("2.2.0");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("general");
@@ -188,9 +187,11 @@ export const App: React.FC = () => {
   const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [recentFilter, setRecentFilter] = useState("");
-  const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
-  const [batchRunning, setBatchRunning] = useState(false);
-  const batchCancelRef = useRef(false);
+  const [organizeMode, setOrganizeMode] = useState<OrganizeMode>("bus");
+  const [discoveredTemplates, setDiscoveredTemplates] = useState<DawTemplateItem[]>([]);
+  const [scannedTemplateDirs, setScannedTemplateDirs] = useState<string[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [mtTemplateOverrides, setMtTemplateOverrides] = useState<Record<string, string | null>>({});
   const onboardingCheckedRef = useRef(false);
 
   const isBusyRef = useRef(isBusy);
@@ -633,6 +634,16 @@ export const App: React.FC = () => {
       setStatusText(`Đang tạo ${targets.length} Project DAW từ Multitrack...`);
       pushLog(`Tạo Project mới '${projNameSnap}' cho: ${targets.join(", ")}`, "info");
       try {
+        const effTemplatePaths: Record<string, string> = {};
+        for (const dawId of targets) {
+          const picked =
+            mtTemplateOverrides[dawId] !== undefined
+              ? mtTemplateOverrides[dawId]
+              : settingsRef.current.defaultTemplates?.[dawId] ?? null;
+          if (picked) {
+            effTemplatePaths[dawId] = picked;
+          }
+        }
         const res = await invoke<CreateResult>("run_create_multitrack", {
           payload: {
             inputs: inputsSnap,
@@ -648,6 +659,7 @@ export const App: React.FC = () => {
             silence_cfg: buildSilencePayload(),
             detect_markers: settingsRef.current.detectMarkers,
             markers_override: settingsRef.current.detectMarkers && detectedSections.length > 0 ? detectedSections : undefined,
+            template_paths: Object.keys(effTemplatePaths).length > 0 ? effTemplatePaths : undefined,
           },
         });
         if (res.outputs.length > 0) {
@@ -899,7 +911,8 @@ export const App: React.FC = () => {
         cfgOverride?: GainStageConfigState;
       }
     ) => {
-      setActiveView("gainstage");
+      setActiveView("existing");
+      setOrganizeMode("gainstage");
       setIsBusy(true);
       setProgressPct(20);
       setStatusKind("busy");
@@ -1003,35 +1016,41 @@ export const App: React.FC = () => {
     [pushLog]
   );
 
-  const appendBatchPaths = useCallback((paths: string[]) => {
-    setBatchItems((prev) => {
-      const seen = new Set(prev.map((i) => i.path.toLowerCase()));
-      const additions: BatchQueueItem[] = [];
-      for (const p of paths) {
-        if (seen.has(p.toLowerCase())) continue;
-        seen.add(p.toLowerCase());
-        const isDawFile = /\.(npr|cpr|flp|dawproject|als|rpp|tracktionedit|ardour|song)$/i.test(p);
-        additions.push({
-          id: `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          kind: isDawFile ? "existing" : "multitrack",
-          title: p.split(/[\\/]/).pop() || p,
-          path: p,
-          status: "queued",
-        });
-      }
-      return [...prev, ...additions];
-    });
+  const refreshTemplates = useCallback(async () => {
+    setTemplatesLoading(true);
+    try {
+      const res = await invoke<TemplateDiscoveryResult>("list_daw_templates", {
+        payload: {
+          custom_dirs: settingsRef.current.customTemplateDirs || [],
+          pinned_files: settingsRef.current.pinnedTemplates || [],
+          include_factory: Boolean(settingsRef.current.includeFactoryTemplates),
+        },
+      });
+      setDiscoveredTemplates(res.templates || []);
+      setScannedTemplateDirs(res.scanned_dirs || []);
+    } catch {
+      // ignore discovery error on startup
+    } finally {
+      setTemplatesLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    void refreshTemplates();
+  }, [
+    settingsLoaded,
+    settings.customTemplateDirs,
+    settings.pinnedTemplates,
+    settings.includeFactoryTemplates,
+    refreshTemplates,
+  ]);
 
   const handleIncomingPaths = useCallback(
     (paths: string[], fromDrop: boolean) => {
       if (!paths.length || isBusyRef.current) return;
-      if (sceneStateRef.current.activeView === "batch") {
-        appendBatchPaths(paths);
-        return;
-      }
       const allWavOrDir = paths.every((p) => !/\.[a-z0-9]+$/i.test(p) || /\.wav$/i.test(p));
-      if (!allWavOrDir && sceneStateRef.current.activeView === "gainstage") {
+      if (!allWavOrDir && sceneStateRef.current.activeView === "existing" && organizeMode === "gainstage") {
         loadGainStageProject(paths[0]);
         return;
       }
@@ -1041,7 +1060,7 @@ export const App: React.FC = () => {
         loadExistingProject(paths[0], fromDrop);
       }
     },
-    [appendBatchPaths, loadExistingProject, loadGainStageProject, loadMultitrack]
+    [loadExistingProject, loadGainStageProject, loadMultitrack, organizeMode]
   );
 
   useEffect(() => {
@@ -1402,163 +1421,10 @@ export const App: React.FC = () => {
     setGsModeOverrides({});
   }, []);
 
-  const handleAddBatchProjects = async () => {
-    const sel = await openDialog({ multiple: true, filters: DAW_FILTERS });
-    if (Array.isArray(sel) && sel.length > 0) appendBatchPaths(sel);
-    else if (typeof sel === "string" && sel) appendBatchPaths([sel]);
-  };
-
-  const handleAddBatchFolders = async () => {
-    const sel = await openDialog({ directory: true, multiple: true });
-    if (Array.isArray(sel) && sel.length > 0) appendBatchPaths(sel);
-    else if (typeof sel === "string" && sel) appendBatchPaths([sel]);
-  };
-
-  const handleRunBatchQueue = async () => {
-    if (batchRunning || isBusyRef.current) return;
-    const targets = batchItems.filter((i) => i.status === "queued" || i.status === "error");
-    if (targets.length === 0) return;
-    batchCancelRef.current = false;
-    setBatchRunning(true);
-    setIsBusy(true);
-    setStatusKind("busy");
-
-    for (let idx = 0; idx < targets.length; idx++) {
-      if (batchCancelRef.current) break;
-      const item = targets[idx];
-      setProgressPct(Math.round(((idx + 0.2) / targets.length) * 100));
-      setStatusText(`[Batch ${idx + 1}/${targets.length}] ${item.title}`);
-      setBatchItems((prev) =>
-        prev.map((x) => (x.id === item.id ? { ...x, status: "running", error: undefined } : x))
-      );
-      try {
-        if (item.kind === "existing") {
-          const res = await invoke<OrganizeResult>("run_organize", {
-            payload: {
-              path: item.path,
-              color_children: settingsRef.current.colorChildren,
-              group_vocals: settingsRef.current.groupVocals,
-              overwrite: settingsRef.current.overwriteExisting,
-              bus_overrides: {},
-              custom_buses: settingsRef.current.busConfigs,
-              silence_cfg: buildSilencePayload(),
-              detect_markers: settingsRef.current.detectMarkers,
-            },
-          });
-          setBatchItems((prev) =>
-            prev.map((x) =>
-              x.id === item.id
-                ? { ...x, status: "done", outputPath: res.output_path, summary: `${res.daw} -> ${res.output_path}` }
-                : x
-            )
-          );
-          pushLog(`[BATCH OK] ${item.title} -> ${res.output_path}`, "success");
-        } else {
-          const inspected = await invoke<InspectedMultitrack>("inspect_multitrack", {
-            inputs: [item.path],
-            groupVocals: settingsRef.current.groupVocals,
-            customBuses: settingsRef.current.busConfigs,
-          });
-          const res = await invoke<CreateResult>("run_create_multitrack", {
-            payload: {
-              inputs: inspected.wav_paths,
-              target_daws: settingsRef.current.mtTargetDaws,
-              out_dir: settingsRef.current.mtOutDir || defaultOutDir,
-              project_name: inspected.default_project_name,
-              create_subfolder: settingsRef.current.mtCreateSubfolder,
-              copy_audio: settingsRef.current.mtCopyAudio,
-              color_children: settingsRef.current.colorChildren,
-              group_vocals: settingsRef.current.groupVocals,
-              bus_overrides: {},
-              custom_buses: settingsRef.current.busConfigs,
-              silence_cfg: buildSilencePayload(),
-              detect_markers: settingsRef.current.detectMarkers,
-            },
-          });
-          const firstOut = res.outputs[0]?.output_path || res.out_dir;
-          setBatchItems((prev) =>
-            prev.map((x) =>
-              x.id === item.id
-                ? {
-                    ...x,
-                    status: "done",
-                    outputPath: firstOut,
-                    summary: `${res.outputs.length} DAW(s), ${res.wav_count} WAV (${res.bpm} BPM)`,
-                  }
-                : x
-            )
-          );
-          pushLog(`[BATCH OK] ${item.title} -> ${res.out_dir}`, "success");
-        }
-      } catch (err) {
-        const msg = String(err);
-        setBatchItems((prev) =>
-          prev.map((x) => (x.id === item.id ? { ...x, status: "error", error: msg } : x))
-        );
-        pushLog(`[BATCH ERR] ${item.title}: ${msg}`, "error");
-      }
-    }
-
-    setBatchRunning(false);
-    setIsBusy(false);
-    setProgressPct(100);
-    setStatusKind("ready");
-    setStatusText(
-      effectiveLang === "vi-VN" ? "Hoàn tất xử lý hàng đợi Batch" : "Batch Queue finished"
-    );
-    setTimeout(() => setProgressPct(0), 1000);
-  };
-
-  const handleApplyProfile = useCallback(
-    (profile: StudioProfile) => {
-      updateSettings((prev) => applyProfileToSettings(prev, profile), { immediate: true });
-      const msg =
-        (settingsRef.current.system?.general?.language || "en-US") === "vi-VN"
-          ? `Đã áp dụng hồ sơ: ${profile.name}`
-          : `Applied profile: ${profile.name}`;
-      setStatusKind("ready");
-      setStatusText(msg);
-      pushLog(msg, "info");
-    },
-    [pushLog, updateSettings]
-  );
-
-  const handleSaveCustomProfile = useCallback(
-    (name: string, desc: string) => {
-      const created = createCustomProfileFromSettings(name, desc, settingsRef.current);
-      updateSettings(
-        (prev) => ({
-          ...prev,
-          activeProfileId: created.id,
-          customProfiles: [...(prev.customProfiles || []), created],
-        }),
-        { immediate: true }
-      );
-      pushLog(`Saved profile: ${created.name}`, "success");
-    },
-    [pushLog, updateSettings]
-  );
-
-  const handleDeleteCustomProfile = useCallback(
-    (id: string) => {
-      updateSettings(
-        (prev) => ({
-          ...prev,
-          activeProfileId: prev.activeProfileId === id ? "pop_vocal" : prev.activeProfileId,
-          customProfiles: (prev.customProfiles || []).filter((p) => p.id !== id),
-        }),
-        { immediate: true }
-      );
-    },
-    [updateSettings]
-  );
-
-  const activeProfileName =
-    getAllProfiles(settings).find((p) => p.id === settings.activeProfileId)?.name ||
-    "Pop / Modern Vocal";
-
   const isWorkspaceLoaded =
-    (activeView === "existing" && inspectedProject !== null) ||
+    (activeView === "existing" &&
+      ((organizeMode === "bus" && inspectedProject !== null) ||
+        (organizeMode === "gainstage" && gsAnalysis !== null))) ||
     (activeView === "multitrack" && inspectedMt !== null);
 
   useEffect(() => {
@@ -1616,21 +1482,54 @@ export const App: React.FC = () => {
   const canRun = !isBusy && runDisabledReason === "";
 
   const titleBreadcrumb =
-    activeView === "existing" && inspectedProject
-      ? `${t("nav.existing")} › ${inspectedProject.project_name}`
+    activeView === "existing" && organizeMode === "bus" && inspectedProject
+      ? `${t("nav.existing")} › ${t("organize.modeBus")} › ${inspectedProject.project_name}`
+      : activeView === "existing" && organizeMode === "gainstage" && gsAnalysis
+      ? `${t("nav.existing")} › ${t("organize.modeGainstage")} › ${gsAnalysis.project_name}`
       : activeView === "multitrack" && inspectedMt
       ? `${t("nav.multitrack")} › ${mtProjectName || inspectedMt.default_project_name}`
-      : activeView === "gainstage" && gsAnalysis
-      ? `${t("nav.gainstage")} › ${gsAnalysis.project_name}`
-      : activeView === "batch"
-      ? `${t("nav.batch")}${batchItems.length ? ` (${batchItems.length})` : ""}`
-      : activeView === "profiles"
-      ? t("nav.profiles")
+      : activeView === "templates"
+      ? t("nav.templates")
       : activeView === "recent"
       ? t("nav.recent")
       : activeView === "settings"
       ? t("nav.settings")
       : "";
+
+  const effectiveSelectedTemplates = React.useMemo(() => {
+    const out: Record<string, string | null> = {};
+    for (const dawId of settings.mtTargetDaws) {
+      out[dawId] =
+        mtTemplateOverrides[dawId] !== undefined
+          ? mtTemplateOverrides[dawId]
+          : settings.defaultTemplates?.[dawId] ?? null;
+    }
+    return out;
+  }, [settings.mtTargetDaws, settings.defaultTemplates, mtTemplateOverrides]);
+
+  const handleBrowseTemplateForDaw = async (dawId: string) => {
+    const sel = await openDialog({ multiple: false, filters: DAW_FILTERS });
+    if (typeof sel === "string" && sel.trim()) {
+      const p = sel.trim();
+      setMtTemplateOverrides((prev) => ({ ...prev, [dawId]: p }));
+      if (!settings.pinnedTemplates.includes(p)) {
+        updateSettings(
+          { pinnedTemplates: [...settings.pinnedTemplates, p] },
+          { immediate: true }
+        );
+      }
+    }
+  };
+
+  const handleSwitchOrganizeMode = (nextMode: OrganizeMode) => {
+    if (nextMode === organizeMode) return;
+    setOrganizeMode(nextMode);
+    if (nextMode === "gainstage" && inspectedProject && (!gsAnalysis || gsAnalysis.path !== inspectedProject.path)) {
+      void loadGainStageProject(inspectedProject.path);
+    } else if (nextMode === "bus" && gsAnalysis && (!inspectedProject || inspectedProject.path !== gsAnalysis.path)) {
+      void loadExistingProject(gsAnalysis.path, false, false);
+    }
+  };
 
   const handlePrimaryRun = () => {
     if (activeView === "existing" && inspectedProject) {
@@ -1673,7 +1572,7 @@ export const App: React.FC = () => {
           activeView={activeView}
           onSelectView={navigateToView}
           recentCount={settings.recent.length}
-          batchCount={batchItems.length}
+          templateCount={discoveredTemplates.length}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarOverride(!sidebarCollapsed)}
           isBusy={isBusy}
@@ -1681,7 +1580,43 @@ export const App: React.FC = () => {
         />
 
         <main className={`app-workspace ${isWorkspaceLoaded ? "board-mode" : ""}`}>
-          {activeView === "existing" && !inspectedProject && (
+          {activeView === "existing" && (
+            <div className="organize-mode-bar">
+              <div className="organize-mode-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={organizeMode === "bus"}
+                  className={`organize-mode-tab ${organizeMode === "bus" ? "active" : ""}`}
+                  disabled={isBusy}
+                  onClick={() => handleSwitchOrganizeMode("bus")}
+                >
+                  <LayersIcon size={13} />
+                  <span>{t("organize.modeBus")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={organizeMode === "gainstage"}
+                  className={`organize-mode-tab ${organizeMode === "gainstage" ? "active" : ""}`}
+                  disabled={isBusy}
+                  onClick={() => handleSwitchOrganizeMode("gainstage")}
+                >
+                  <MeterIcon size={13} />
+                  <span>{t("organize.modeGainstage")}</span>
+                </button>
+              </div>
+              {(inspectedProject || gsAnalysis) && (
+                <span className="organize-mode-project-pill">
+                  {organizeMode === "bus"
+                    ? inspectedProject?.project_name || gsAnalysis?.project_name
+                    : gsAnalysis?.project_name || inspectedProject?.project_name}
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeView === "existing" && organizeMode === "bus" && !inspectedProject && (
             <div className="empty-state">
               <div className="win-card hero-drop-card">
                 <div className="hero-icon-badge">
@@ -1742,7 +1677,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {activeView === "existing" && inspectedProject && (
+          {activeView === "existing" && organizeMode === "bus" && inspectedProject && (
             <BusPreviewBoard
               mode="existing"
               lang={effectiveLang}
@@ -1886,6 +1821,12 @@ export const App: React.FC = () => {
               onToggleMtSubfolder={(v) => updateSettings({ mtCreateSubfolder: v })}
               onToggleMtCopyAudio={(v) => updateSettings({ mtCopyAudio: v })}
               onToggleTargetDaw={toggleTargetDaw}
+              availableTemplates={discoveredTemplates}
+              selectedTemplates={effectiveSelectedTemplates}
+              onChangeTemplateForDaw={(dawId, p) =>
+                setMtTemplateOverrides((prev) => ({ ...prev, [dawId]: p }))
+              }
+              onBrowseTemplateForDaw={(dawId) => void handleBrowseTemplateForDaw(dawId)}
               sections={detectedSections}
               detectMarkers={settings.detectMarkers}
               onToggleDetectMarkers={(v) => updateSettings({ detectMarkers: v })}
@@ -1898,7 +1839,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeView === "gainstage" && (
+          {activeView === "existing" && organizeMode === "gainstage" && (
             <GainStageView
               lang={effectiveLang}
               analysis={gsAnalysis}
@@ -1970,37 +1911,69 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeView === "batch" && (
-            <BatchQueueView
+          {activeView === "templates" && (
+            <DawTemplatesView
               lang={effectiveLang}
-              items={batchItems}
-              isRunning={batchRunning}
-              activeProfileName={activeProfileName}
-              configSummary={configSummary}
-              onAddProjects={handleAddBatchProjects}
-              onAddFolders={handleAddBatchFolders}
-              onRemoveItem={(id) => setBatchItems((prev) => prev.filter((x) => x.id !== id))}
-              onClearDone={() => setBatchItems((prev) => prev.filter((x) => x.status !== "done"))}
-              onClearAll={() => setBatchItems([])}
-              onRunQueue={() => void handleRunBatchQueue()}
-              onCancelQueue={() => {
-                batchCancelRef.current = true;
+              templates={discoveredTemplates}
+              scannedDirs={scannedTemplateDirs}
+              loading={templatesLoading}
+              defaultTemplates={settings.defaultTemplates || {}}
+              customTemplateDirs={settings.customTemplateDirs || []}
+              pinnedTemplates={settings.pinnedTemplates || []}
+              includeFactory={Boolean(settings.includeFactoryTemplates)}
+              onRefresh={() => void refreshTemplates()}
+              onToggleIncludeFactory={(v) =>
+                updateSettings({ includeFactoryTemplates: v }, { immediate: true })
+              }
+              onAddCustomDir={(dir) => {
+                if (!settings.customTemplateDirs.includes(dir)) {
+                  updateSettings(
+                    { customTemplateDirs: [...settings.customTemplateDirs, dir] },
+                    { immediate: true }
+                  );
+                }
               }}
-              onOpenConfig={() => setConfigOpen(true)}
-              onOpenProfiles={() => navigateToView("profiles")}
-              onOpenFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
-              onOpenInDaw={(p) => invoke("open_path_default", { path: p }).catch(() => {})}
-            />
-          )}
-
-          {activeView === "profiles" && (
-            <ProfilesView
-              lang={effectiveLang}
-              settings={settings}
-              onApplyProfile={handleApplyProfile}
-              onSaveCustomProfile={handleSaveCustomProfile}
-              onDeleteCustomProfile={handleDeleteCustomProfile}
-              onOpenSettingsCategory={openSettingsAt}
+              onRemoveCustomDir={(dir) =>
+                updateSettings(
+                  { customTemplateDirs: settings.customTemplateDirs.filter((d) => d !== dir) },
+                  { immediate: true }
+                )
+              }
+              onAddPinnedFile={(path) => {
+                if (!settings.pinnedTemplates.includes(path)) {
+                  updateSettings(
+                    { pinnedTemplates: [...settings.pinnedTemplates, path] },
+                    { immediate: true }
+                  );
+                }
+              }}
+              onRemovePinnedFile={(path) =>
+                updateSettings(
+                  { pinnedTemplates: settings.pinnedTemplates.filter((p) => p !== path) },
+                  { immediate: true }
+                )
+              }
+              onSetDefaultForDaw={(dawId, path) =>
+                updateSettings(
+                  {
+                    defaultTemplates: {
+                      ...(settings.defaultTemplates || {}),
+                      [dawId]: path,
+                    },
+                  },
+                  { immediate: true }
+                )
+              }
+              onUseTemplate={(tpl) => {
+                setMtTemplateOverrides((prev) => ({ ...prev, [tpl.daw_id]: tpl.path }));
+                if (!settings.mtTargetDaws.includes(tpl.daw_id)) {
+                  updateSettings(
+                    { mtTargetDaws: [...settings.mtTargetDaws, tpl.daw_id] },
+                    { immediate: true }
+                  );
+                }
+                navigateToView("multitrack");
+              }}
             />
           )}
 
@@ -2150,7 +2123,10 @@ export const App: React.FC = () => {
                   title: kind === "feature" ? "" : "Porgan Diagnostic Report",
                 })
               }
-              onOpenGainStageWorkspace={() => navigateToView("gainstage")}
+              onOpenGainStageWorkspace={() => {
+                setOrganizeMode("gainstage");
+                navigateToView("existing");
+              }}
               onOpenOnboarding={() => setOnboardingOpen(true)}
             />
           )}
@@ -2256,6 +2232,14 @@ export const App: React.FC = () => {
         }
         overwriteExisting={settings.overwriteExisting}
         targetDaws={settings.mtTargetDaws}
+        templateLabels={settings.mtTargetDaws.map((dawId) => {
+          const p = effectiveSelectedTemplates[dawId];
+          const found = discoveredTemplates.find((t) => t.path === p);
+          return {
+            daw: dawId,
+            templateName: found ? found.name : p ? p.split(/[/\\]/).pop() || p : "Blank",
+          };
+        })}
         copyAudio={settings.mtCopyAudio}
         copyBytes={selectedMtTracks.reduce((acc, t) => acc + (t.size_bytes || 0), 0)}
         busSummary={(() => {
@@ -2302,25 +2286,21 @@ export const App: React.FC = () => {
         open={onboardingOpen}
         settings={settings}
         defaultOutDir={defaultOutDir}
-        onComplete={({ language, profileId, mtTargetDaws, mtOutDir }) => {
-          const prof = getAllProfiles(settings).find((p) => p.id === profileId);
+        onComplete={({ language, mtTargetDaws, mtOutDir }) => {
           updateSettings(
-            (prev) => {
-              const base = prof ? applyProfileToSettings(prev, prof) : prev;
-              return {
-                ...base,
-                mtTargetDaws,
-                mtOutDir,
-                onboardingCompleted: true,
-                system: {
-                  ...base.system,
-                  general: {
-                    ...base.system.general,
-                    language,
-                  },
+            (prev) => ({
+              ...prev,
+              mtTargetDaws,
+              mtOutDir,
+              onboardingCompleted: true,
+              system: {
+                ...prev.system,
+                general: {
+                  ...prev.system.general,
+                  language,
                 },
-              };
-            },
+              },
+            }),
             { immediate: true }
           );
           setOnboardingOpen(false);

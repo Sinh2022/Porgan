@@ -249,6 +249,17 @@ export const SparklesIcon: React.FC<IconProps> = ({ size = 15, className }) => (
   </svg>
 );
 
+export const StarIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+    <path
+      d="M8 1.5l1.95 3.95 4.35.63-3.15 3.07.74 4.34L8 11.44l-3.89 2.05.74-4.34L1.7 6.08l4.35-.63L8 1.5z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const WinMinIcon: React.FC = () => (
   <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5H9" stroke="currentColor" strokeWidth="1" /></svg>
 );

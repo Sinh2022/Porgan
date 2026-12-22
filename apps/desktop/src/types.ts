@@ -1,4 +1,6 @@
-export type AppView = "existing" | "multitrack" | "gainstage" | "batch" | "profiles" | "recent" | "settings";
+export type AppView = "multitrack" | "existing" | "templates" | "recent" | "settings";
+
+export type OrganizeMode = "bus" | "gainstage";
 
 export type LanguageCode =
   | "en-US"
@@ -265,30 +267,24 @@ export interface RecentItem {
   timestamp: string;
 }
 
-export interface StudioProfile {
+export interface DawTemplateItem {
   id: string;
   name: string;
-  description: string;
-  isBuiltin?: boolean;
-  groupVocals: boolean;
-  colorChildren: boolean;
-  detectMarkers: boolean;
-  enabledBusIds?: string[];
-  busConfigs?: CustomBusConfig[];
-  silence: Partial<SilenceConfigState>;
-  gainstage: Partial<GainStageConfigState>;
-  mtTargetDaws?: string[];
+  filename: string;
+  daw_id: string;
+  daw_label: string;
+  ext: string;
+  path: string;
+  source: "user" | "factory" | "custom" | "pinned";
+  folder_hint: string;
+  size_bytes: number;
+  modified_ts: number;
+  writable: boolean;
 }
 
-export interface BatchQueueItem {
-  id: string;
-  kind: "existing" | "multitrack";
-  title: string;
-  path: string;
-  status: "queued" | "running" | "done" | "error";
-  summary?: string;
-  outputPath?: string;
-  error?: string;
+export interface TemplateDiscoveryResult {
+  templates: DawTemplateItem[];
+  scanned_dirs: string[];
 }
 
 export interface AppSettings {
@@ -308,8 +304,10 @@ export interface AppSettings {
   system: SystemSettings;
   windowBounds?: WindowBounds;
   recent: RecentItem[];
-  activeProfileId?: string | null;
-  customProfiles?: StudioProfile[];
+  defaultTemplates: Record<string, string | null>;
+  customTemplateDirs: string[];
+  pinnedTemplates: string[];
+  includeFactoryTemplates: boolean;
   onboardingCompleted?: boolean;
 }
 

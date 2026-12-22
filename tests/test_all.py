@@ -1640,6 +1640,65 @@ def test_custom_bus_keywords():
     print("[PASS] test_custom_bus_keywords")
 
 
+def test_native_daw_templates():
+    from engine.core.templates import discover_daw_templates
+    from engine.core.multitrack import create_projects_from_multitrack
+
+    with tempfile.TemporaryDirectory() as td:
+        custom_dir = os.path.join(td, "MyTemplates")
+        os.makedirs(custom_dir)
+        stems_dir = os.path.join(td, "stems")
+        os.makedirs(stems_dir)
+        for nm in ("Kick.wav", "Bass.wav", "Lead Vocal.wav"):
+            _write_test_wav(os.path.join(stems_dir, nm), 8000, 1.5, [(0.1, 1.4)])
+
+        # Create a valid .npr template inside custom_dir
+        seed_res = create_projects_from_multitrack(
+            [stems_dir],
+            ["nuendo"],
+            out_dir=custom_dir,
+            project_name="StudioMaster",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            create_subfolder=False,
+        )
+        seed_npr = seed_res["outputs"][0]["output_path"]
+        target_tpl_npr = os.path.join(custom_dir, "StudioMaster.npr")
+        if seed_npr != target_tpl_npr:
+            shutil.move(seed_npr, target_tpl_npr)
+
+        pinned_rpp = os.path.join(td, "PinnedMix.rpp")
+        with open(pinned_rpp, "w", encoding="utf-8") as f:
+            f.write("<REAPER_PROJECT 0.1 \"7.0\"\n  TEMPO 128 4 4\n  <TRACK\n    NAME \"Master Print\"\n  >\n>\n")
+
+        disc = discover_daw_templates(custom_dirs=[custom_dir], pinned_files=[pinned_rpp], include_factory=False)
+        by_name = {t["name"]: t for t in disc["templates"]}
+        assert "StudioMaster" in by_name and by_name["StudioMaster"]["source"] == "custom"
+        assert "PinnedMix" in by_name and by_name["PinnedMix"]["source"] == "pinned"
+
+        out_dir = os.path.join(td, "out")
+        res = create_projects_from_multitrack(
+            [stems_dir],
+            ["nuendo", "reaper"],
+            out_dir=out_dir,
+            project_name="FromTemplate",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            create_subfolder=False,
+            template_paths={
+                "nuendo": by_name["StudioMaster"]["path"],
+                "reaper": by_name["PinnedMix"]["path"],
+            },
+        )
+        assert len(res["outputs"]) == 2
+        for o in res["outputs"]:
+            assert os.path.isfile(o["output_path"]), f"Missing template output {o['output_path']}"
+        # Ensure original template files were untouched
+        assert os.path.getsize(pinned_rpp) < 256
+
+    print("[PASS] test_native_daw_templates")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -1664,4 +1723,5 @@ if __name__ == "__main__":
     test_silence_padding_and_presets()
     test_backup_safety_and_copy_verification()
     test_custom_bus_keywords()
-    print("\nALL 23 TESTS PASSED!")
+    test_native_daw_templates()
+    print("\nALL 24 TESTS PASSED!")

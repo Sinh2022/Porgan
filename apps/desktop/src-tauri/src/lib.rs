@@ -249,6 +249,11 @@ async fn run_create_multitrack(app: AppHandle, payload: Value) -> Result<Value, 
 }
 
 #[tauri::command]
+async fn list_daw_templates(app: AppHandle, payload: Option<Value>) -> Result<Value, String> {
+    run_engine_command(app, "list-templates", payload).await
+}
+
+#[tauri::command]
 async fn get_github_status(app: AppHandle, token: Option<String>) -> Result<Value, String> {
     let payload = json!({ "token": token });
     run_engine_command(app, "github-status", Some(payload)).await
@@ -834,6 +839,7 @@ pub fn run() {
             run_gainstage,
             run_organize,
             run_create_multitrack,
+            list_daw_templates,
             get_github_status,
             submit_github_issue,
             check_updates,

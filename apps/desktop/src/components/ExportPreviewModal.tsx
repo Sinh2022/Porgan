@@ -10,6 +10,7 @@ interface ExportPreviewModalProps {
   destinationSummary: string;
   overwriteExisting: boolean;
   targetDaws: string[];
+  templateLabels?: { daw: string; templateName: string }[];
   copyAudio: boolean;
   copyBytes: number;
   busSummary: { name: string; color: string; count: number }[];
@@ -32,6 +33,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
   destinationSummary,
   overwriteExisting,
   targetDaws,
+  templateLabels = [],
   copyAudio,
   copyBytes,
   busSummary,
@@ -114,9 +116,14 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
               </div>
             ) : (
               <div className="preview-modal-badges">
-                {targetDaws.map((d) => (
-                  <span key={d} className="win-pill accent">{d}</span>
-                ))}
+                {targetDaws.map((d) => {
+                  const tLbl = templateLabels.find((x) => x.daw === d)?.templateName;
+                  return (
+                    <span key={d} className="win-pill accent">
+                      {d}{tLbl ? ` • ${tLbl}` : ""}
+                    </span>
+                  );
+                })}
                 <span className="win-pill">
                   {copyAudio
                     ? `Copy WAV (~${(copyBytes / (1024 * 1024)).toFixed(1)} MB)`

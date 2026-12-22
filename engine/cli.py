@@ -23,6 +23,7 @@ from engine.core.multitrack import (
     get_default_projects_dir,
 )
 from engine.core.inspector import inspect_daw_project, inspect_multitrack_inputs
+from engine.core.templates import discover_daw_templates
 
 
 def _emit(payload: dict):
@@ -131,6 +132,7 @@ def main():
             "run-gainstage",
             "organize",
             "create-multitrack",
+            "list-templates",
         ],
     )
     parser.add_argument("--request", default=None)
@@ -325,9 +327,19 @@ def main():
                     silence_cfg=scfg,
                     detect_markers=bool(req.get("detect_markers", True)),
                     markers_override=req.get("markers_override"),
+                    template_paths=req.get("template_paths"),
                 )
             _emit_progress("write", 90, "Đang hoàn thiện file đầu ra...")
             _emit_progress("done", 100, "Hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "list-templates":
+            res = discover_daw_templates(
+                custom_dirs=req.get("custom_dirs"),
+                pinned_files=req.get("pinned_files"),
+                include_factory=bool(req.get("include_factory", False)),
+            )
             _emit({"type": "result", "ok": True, "data": res})
             return
 
@@ -358,6 +370,7 @@ def main():
                     copy_audio=bool(req.get("copy_audio", False)),
                     detect_markers=bool(req.get("detect_markers", True)),
                     markers_override=req.get("markers_override"),
+                    template_paths=req.get("template_paths"),
                 )
             _emit_progress("done", 100, "Tạo Project hoàn tất!")
             _emit({"type": "result", "ok": True, "data": res})

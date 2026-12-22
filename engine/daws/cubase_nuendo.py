@@ -820,6 +820,26 @@ def _split_track_audio_events(
     return apply_replacements_with_sizes(track_blob, track_rel_objs, reps), True
 
 
+def _find_mroot_track_table(buf: bytes, mroot_end: Optional[int] = None) -> tuple[int, int, int]:
+    """Locate MRoot's trailing track pointer table as (table_start, table_end, count)."""
+    p_ml_hit = buf.find(b"MLoudnessTrackEvent")
+    if p_ml_hit != -1 and (mroot_end is None or p_ml_hit < mroot_end):
+        end_anchor = p_ml_hit - 12
+    else:
+        if mroot_end is None:
+            raise AssertionError("Missing MLoudnessTrackEvent and mroot_end")
+        end_anchor = mroot_end - 8
+    for cand in range(1, 2000):
+        ts = end_anchor - cand * 10
+        if ts >= 2 and struct.unpack(">H", buf[ts - 2 : ts])[0] == cand:
+            if (
+                struct.unpack(">H", buf[ts : ts + 2])[0] == 1
+                and struct.unpack(">H", buf[end_anchor - 10 : end_anchor - 8])[0] == cand
+            ):
+                return ts, end_anchor, cand
+    raise AssertionError("Không tìm thấy bảng track MRoot")
+
+
 def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_final: dict, ep_sz_off: Optional[int]):
     by_name = {}
     for o in objs_final:
@@ -886,16 +906,22 @@ def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_fi
     if p_mt_ph != -1 and visible_mts:
         assembled[p_mt_ph : p_mt_ph + 8] = struct.pack(">Q", visible_mts[0][1])
 
-    track_objs = [
+    track_objs_visible = [
         o
         for o in objs_final
         if o[4] in ("MFolderTrack", "MDeviceTrackEvent", "MAudioTrackEvent")
         or (o[4] == "MMarkerTrackEvent" and mtl_top_s <= o[0] < mtl_top_e)
     ]
-    p_ml = assembled.find(b"MLoudnessTrackEvent") - 12
-    tbl_cnt = len(track_objs)
-    tbl_s = p_ml - tbl_cnt * 10
-    assert struct.unpack(">H", assembled[tbl_s - 2 : tbl_s])[0] == tbl_cnt, "MRoot track table count mismatch"
+    track_objs_all = [
+        o
+        for o in objs_final
+        if o[4] in ("MFolderTrack", "MDeviceTrackEvent", "MAudioTrackEvent", "MMarkerTrackEvent")
+    ]
+    mroot_objs = by_name.get("MRoot", [])
+    mroot_end = mroot_objs[0][3] if mroot_objs else len(assembled)
+    tbl_s, _, tbl_cnt = _find_mroot_track_table(bytes(assembled), mroot_end)
+    track_objs = track_objs_visible if tbl_cnt == len(track_objs_visible) else track_objs_all
+    assert tbl_cnt == len(track_objs), f"MRoot track table count mismatch ({tbl_cnt} != {len(track_objs)})"
     for k, to in enumerate(track_objs):
         eo = tbl_s + k * 10
         assembled[eo : eo + 10] = struct.pack(">HQ", k + 1, to[1])
@@ -1004,15 +1030,22 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None) -> N
     mtl_top_v = [o for o in objs if o[4] == "MTrackList"]
     mtl_vs = mtl_top_v[0][2] if mtl_top_v else 0
     mtl_ve = mtl_top_v[0][3] if mtl_top_v else len(arch)
-    p_ml = arch.find(b"MLoudnessTrackEvent") - 12
-    track_objs = [
+    mroot_vs = [o for o in objs if o[4] == "MRoot"]
+    mroot_ve = mroot_vs[0][3] if mroot_vs else len(arch)
+    track_objs_visible = [
         o
         for o in objs
         if o[4] in ("MFolderTrack", "MDeviceTrackEvent", "MAudioTrackEvent")
         or (o[4] == "MMarkerTrackEvent" and mtl_vs <= o[0] < mtl_ve)
     ]
-    tbl_s = p_ml - len(track_objs) * 10
-    assert tbl_s >= 2 and struct.unpack(">H", arch[tbl_s - 2 : tbl_s])[0] == len(track_objs), "MRoot track table mismatch"
+    track_objs_all = [
+        o
+        for o in objs
+        if o[4] in ("MFolderTrack", "MDeviceTrackEvent", "MAudioTrackEvent", "MMarkerTrackEvent")
+    ]
+    tbl_s, _, tbl_cnt = _find_mroot_track_table(arch, mroot_ve)
+    track_objs = track_objs_visible if tbl_cnt == len(track_objs_visible) else track_objs_all
+    assert tbl_cnt == len(track_objs), f"MRoot track table mismatch ({tbl_cnt} != {len(track_objs)})"
     for k, to in enumerate(track_objs):
         idx_v, ptr_v = struct.unpack(">HQ", arch[tbl_s + k * 10 : tbl_s + k * 10 + 10])
         assert idx_v == k + 1 and ptr_v == to[1], f"MRoot table entry {k} mismatch"
@@ -1408,6 +1441,7 @@ def organize_cubase_nuendo(
     silence_cfg: Optional[SilenceConfig] = None,
     detect_markers: bool = True,
     markers_override: Optional[list[dict]] = None,
+    preserve_empty_tracks: bool = False,
 ) -> dict:
     d_tgt, chunks = load_rif2_chunks(in_path)
     arch1_idx, dev_idx = _find_chunk_indices(chunks)
@@ -1482,10 +1516,13 @@ def organize_cubase_nuendo(
     for tidx, m in enumerate(top_mates):
         tname = get_track_name(a_tgt, objs, m)
         stem_name, wav_path = _extract_clip_info_from_track(a_tgt, objs, m, in_path)
-        cls_name = stem_name if (is_generic_track_name(tname) and stem_name) else tname
-        bname = classify_track(cls_name, group_vocals=group_vocals)
         blob = a_tgt[m[0] : m[3]]
         item = (tidx, tname, m, blob, wav_path)
+        if preserve_empty_tracks and not wav_path:
+            ungrouped_vocals.append(item)
+            continue
+        cls_name = stem_name if (is_generic_track_name(tname) and stem_name) else tname
+        bname = classify_track(cls_name, group_vocals=group_vocals)
         if bname is None:
             ungrouped_vocals.append(item)
         else:
@@ -1548,33 +1585,61 @@ def organize_cubase_nuendo(
         silence_stats["tempo_updated"] = tempo_updated
         silence_stats["bpm_old"] = round(bpm_old, 2)
 
-    # Determine which MAudioTrackEvent will sit FIRST in the assembled ARCH1
+    # Determine which MAudioTrackEvent will sit FIRST in the assembled ARCH1,
+    # and track DEF ownership across ALL top_mates (needed when templates have
+    # empty MAudioTrackEvents before newly injected audio tracks).
+    ordered_tracks = [item for b in non_empty_buses for item in buckets[b.name]] + ungrouped_vocals
     new_first_idx = buckets[non_empty_buses[0].name][0][0]
     old_first_idx = 0
     old_first_obj = top_mates[0]
-    old_first_blob = a_tgt[old_first_obj[0] : old_first_obj[3]]
 
-    # Find all DEFs defined inside old_first_obj
-    old_first_rel_objs = [
-        (o[0] - old_first_obj[0], o[1] - old_first_obj[0], o[2] - old_first_obj[0], o[3] - old_first_obj[0], o[4], o[5], o[6])
-        for o in objs
-        if old_first_obj[0] <= o[0] and o[3] <= old_first_obj[3]
-    ]
-    old_first_def_pos_to_name = {
-        o[6]: o[4] for o in objs if o[5] == "DEF" and old_first_obj[0] <= o[0] < old_first_obj[3]
-    }
-    def_headers = {}
-    for o in old_first_rel_objs:
-        if o[5] == "DEF" and o[4] != "ElastiquePreset":
-            def_headers[o[4]] = old_first_blob[o[0] : o[1]]
-    ep_objs_old = [o for o in old_first_rel_objs if o[4] == "ElastiquePreset"]
-    ep_full_bytes = old_first_blob[ep_objs_old[0][0] : ep_objs_old[0][3]] if ep_objs_old else None
+    # Map every DEF inside any top_mates[i] -> (cname, owner_tidx, header_bytes)
+    old_first_def_pos_to_name: dict[int, str] = {}
+    old_mate_base_pos_to_name: dict[int, str] = {}
+    def_headers: dict[str, bytes] = {}
+    old_def_owner_idx: dict[str, int] = {}
+    old_first_def_order: list[str] = []
+    ep_full_bytes = None
+    ep_old_owner_idx: int | None = None
+    ep_objs_old: list[tuple] = []
 
-    # Create unique placeholder REFs for all classes first defined in old_first_obj
-    old_first_def_order = [o[4] for o in old_first_rel_objs if o[5] == "DEF" and o[4] != "ElastiquePreset"]
-    ph_by_name = {cname: struct.pack(">Q", 0x8000000000000000 | (0x777700 + idx)) for idx, cname in enumerate(old_first_def_order)}
-    ep_ph_bytes = struct.pack(">Q", 0x8888888888888888)
+    for mate_idx, mate_obj in enumerate(top_mates):
+        m_start, m_end = mate_obj[0], mate_obj[3]
+        for o in objs:
+            if m_start <= o[0] and o[3] <= m_end:
+                if o[5] == "DEF":
+                    old_first_def_pos_to_name[o[6]] = o[4]
+                    if o[0] != o[6] and tags.get(o[0], (None,))[0] == "BASE":
+                        old_mate_base_pos_to_name[o[0]] = o[4]
+                    if o[4] == "ElastiquePreset":
+                        if ep_full_bytes is None:
+                            ep_full_bytes = a_tgt[o[0] : o[3]]
+                            ep_old_owner_idx = mate_idx
+                            ep_objs_old = [(o[0] - m_start, o[1] - m_start, o[2] - m_start, o[3] - m_start, o[4], o[5], o[6])]
+                    elif o[4] not in def_headers:
+                        def_headers[o[4]] = a_tgt[o[0] : o[1]]
+                        old_def_owner_idx[o[4]] = mate_idx
+                        old_first_def_order.append(o[4])
+
+    # Find the FIRST track in ordered_tracks that references/contains each DEF class
+    new_def_owner_idx: dict[str, int] = {}
     sp_marker = b"StretchPreset\x00\x00\x12"
+    ep_new_owner_idx: int | None = None
+    for tidx, _, track_o, blob, _ in ordered_tracks:
+        for o in objs:
+            if track_o[0] <= o[0] and o[3] <= track_o[3]:
+                if o[4] in def_headers and o[4] not in new_def_owner_idx:
+                    new_def_owner_idx[o[4]] = tidx
+        if ep_full_bytes is not None and ep_new_owner_idx is None and sp_marker in blob:
+            ep_new_owner_idx = tidx
+
+    # Create unique placeholder REFs for all classes first defined in top_mates
+    ph_by_name = {cname: struct.pack(">Q", 0x8000000000000000 | (0x777700 + idx)) for idx, cname in enumerate(old_first_def_order)}
+    ph_base_by_name = {
+        cname: struct.pack(">Q", 0x8000000000000000 | (0x777800 + idx))
+        for idx, cname in enumerate(dict.fromkeys(old_mate_base_pos_to_name.values()))
+    }
+    ep_ph_bytes = struct.pack(">Q", 0x8888888888888888)
 
     # Build color & output bus lookup per unique track index
     color_by_track: dict[int, int] = {}
@@ -1606,7 +1671,14 @@ def organize_cubase_nuendo(
     # Process every MAudioTrackEvent (promote/demote, colorize, OutputBusValue, silence split)
     obv_prefix = b"OutputBusValue\x00\x00\x02\x00\x06\x00\x00\x00\x01\x00\x00\x00\x06Value\x00\x00\x01"
     processed_tracks: dict[int, bytes] = {}
-    need_swap_first = (new_first_idx != old_first_idx) and bool(def_headers)
+    grp_needed_from_mates = [c for c in set(_REF_BASE_MAP.values()) if c in def_headers] if bus_allocations else []
+    for c in grp_needed_from_mates:
+        new_def_owner_idx[c] = -1
+    need_ep_swap = (ep_full_bytes is not None and ep_new_owner_idx is not None and ep_new_owner_idx != ep_old_owner_idx)
+    need_swap_first = bool(def_headers) and (
+        any(new_def_owner_idx.get(c) != old_def_owner_idx.get(c) for c in def_headers)
+        or need_ep_swap
+    )
 
     prefix_defs = {o[4]: o[6] for o in objs if o[0] < first_mate_start and o[5] == "DEF"}
 
@@ -1695,44 +1767,48 @@ def organize_cubase_nuendo(
             mut[v_off : v_off + 8] = struct.pack(">Q", bus_uid_by_track[tidx])
         cur_blob = bytes(mut)
 
-        # 3. Handle DEF/REF promotion/demotion if first track changed (or old_first split shifted its DEFs)
+        # 3. Handle DEF/REF promotion/demotion per class whenever any DEF owner moves
         if need_swap_first:
-            if tidx == new_first_idx:
-                reps = []
-                seen_p = set()
-                for ro in rel_objs:
-                    if ro[4] in def_headers:
-                        if ro[4] == "FAttributes" and emitted_fattr_def:
-                            reps.append((ro[0], ro[0] + 8, _PH_FATTR_REF))
-                        elif ro[4] not in seen_p:
-                            reps.append((ro[0], ro[0] + 8, def_headers[ro[4]]))
-                            seen_p.add(ro[4])
+            reps = []
+            seen_p = set()
+            for ro in rel_objs:
+                cname = ro[4]
+                if cname in def_headers:
+                    if cname == "FAttributes" and emitted_fattr_def:
+                        if ro[5] == "DEF":
+                            reps.append((ro[0], ro[1], _PH_FATTR_REF))
                         else:
-                            reps.append((ro[0], ro[0] + 8, ph_by_name[ro[4]]))
-                if need_swap_first and ep_full_bytes is not None:
+                            reps.append((ro[0], ro[0] + 8, _PH_FATTR_REF))
+                    elif tidx == new_def_owner_idx.get(cname):
+                        if cname not in seen_p:
+                            if ro[5] == "REF":
+                                reps.append((ro[0], ro[0] + 8, def_headers[cname]))
+                            seen_p.add(cname)
+                        else:
+                            if ro[5] == "DEF":
+                                reps.append((ro[0], ro[1], ph_by_name[cname]))
+                            elif ro[5] == "REF" and ro[6] in old_first_def_pos_to_name:
+                                reps.append((ro[0], ro[0] + 8, ph_by_name[cname]))
+                    else:
+                        if ro[5] == "DEF":
+                            reps.append((ro[0], ro[1], ph_by_name[cname]))
+                        elif ro[5] == "REF" and ro[6] in old_first_def_pos_to_name:
+                            reps.append((ro[0], ro[0] + 8, ph_by_name[old_first_def_pos_to_name[ro[6]]]))
+                elif ro[5] == "REF" and ro[6] in old_first_def_pos_to_name:
+                    reps.append((ro[0], ro[0] + 8, ph_by_name[old_first_def_pos_to_name[ro[6]]]))
+
+            if need_ep_swap:
+                if tidx == ep_new_owner_idx:
                     psp = cur_blob.find(sp_marker)
                     if psp != -1:
                         reps.append((psp + len(sp_marker), psp + len(sp_marker) + 8, ep_full_bytes))
-                cur_blob = apply_replacements_with_sizes(cur_blob, rel_objs, reps)
-            elif tidx == old_first_idx:
-                reps = []
-                for ro in rel_objs:
-                    if ro[5] == "DEF" and ro[4] != "ElastiquePreset":
-                        reps.append((ro[0], ro[1], ph_by_name[ro[4]]))
-                    elif ro[5] == "REF" and ro[6] in old_first_def_pos_to_name:
-                        reps.append((ro[0], ro[0] + 8, ph_by_name[old_first_def_pos_to_name[ro[6]]]))
-                if ep_objs_old:
+                elif tidx == ep_old_owner_idx:
                     ep_ro = [ro for ro in rel_objs if ro[4] == "ElastiquePreset"][0]
                     reps.append((ep_ro[0], ep_ro[3], ep_ph_bytes))
+            if reps:
                 cur_blob = apply_replacements_with_sizes(cur_blob, rel_objs, reps)
-            else:
-                mut2 = bytearray(cur_blob)
-                for ro in rel_objs:
-                    if ro[5] == "REF" and ro[6] in old_first_def_pos_to_name:
-                        mut2[ro[0] : ro[0] + 8] = ph_by_name[old_first_def_pos_to_name[ro[6]]]
-                cur_blob = bytes(mut2)
         else:
-            if tidx == old_first_idx and emitted_fattr_def and "FAttributes" in old_first_def_pos_to_name.values():
+            if tidx == old_def_owner_idx.get("FAttributes") and emitted_fattr_def:
                 reps = []
                 for ro in rel_objs:
                     if ro[4] == "FAttributes" and ro[5] == "DEF":
@@ -1794,7 +1870,7 @@ def organize_cubase_nuendo(
     inner_mtl_const = b"\x00\x00\x00\x01\x3f\xf0" + b"\x00" * 8
 
     folder_blobs = []
-    for bdef, id_str, own_uid, rec_uid, children in bus_allocations:
+    for bus_idx, (bdef, id_str, own_uid, rec_uid, children) in enumerate(bus_allocations):
         grp_bytes = build_group_channel(
             grp_tmpl,
             target_base_offs,
@@ -1808,6 +1884,34 @@ def organize_cubase_nuendo(
             alloc_cvport,
             alloc_qc,
         )
+        if grp_needed_from_mates:
+            if bus_idx == 0:
+                ext_grp_targets = {v: k for k, v in target_base_offs.items()}
+                grp_rel = _reparse_track_rel_objs(grp_bytes, ext_grp_targets)
+                grp_reps = []
+                seen_grp_c: set[str] = set()
+                for ro in grp_rel:
+                    if ro[4] in grp_needed_from_mates:
+                        if ro[4] not in seen_grp_c:
+                            grp_reps.append((ro[0], ro[0] + 8, def_headers[ro[4]]))
+                            seen_grp_c.add(ro[4])
+                        else:
+                            grp_reps.append((ro[0], ro[0] + 8, ph_by_name[ro[4]]))
+                if grp_reps:
+                    grp_bytes = apply_replacements_with_sizes(grp_bytes, grp_rel, grp_reps)
+            else:
+                mut_grp = bytearray(grp_bytes)
+                for c in grp_needed_from_mates:
+                    old_pat = struct.pack(">Q", 0x8000000000000000 | target_base_offs[c])
+                    ph_pat = ph_by_name[c]
+                    pos_g = 0
+                    while True:
+                        hit_g = mut_grp.find(old_pat, pos_g)
+                        if hit_g == -1:
+                            break
+                        mut_grp[hit_g : hit_g + 8] = ph_pat
+                        pos_g = hit_g + 8
+                grp_bytes = bytes(mut_grp)
         children_bytes = grp_bytes + b"".join(processed_tracks[tidx] for tidx, _, _, _, _ in children)
         nb = bdef.name.encode("utf-8")
         inner_mtl_name = struct.pack(">I", len(nb) + 4) + nb + b"\x00\xef\xbb\xbf"
@@ -1827,8 +1931,14 @@ def organize_cubase_nuendo(
         folder_blobs.append(folder_obj)
 
     # Assemble ARCH1
+    preserved_mid = b"".join(
+        a_tgt[o[0] : o[3]]
+        for o in direct_children
+        if o[0] >= first_mate_start and o[4] not in ("MAudioTrackEvent", "MMarkerTrackEvent")
+    )
     new_mtl_children = (
         marker_track_blob
+        + preserved_mid
         + b"".join(folder_blobs)
         + b"".join(processed_tracks[tidx] for tidx, _, _, _, _ in ungrouped_vocals)
     )
@@ -1871,27 +1981,29 @@ def organize_cubase_nuendo(
             tail_work = apply_replacements_with_sizes(tail_work, tail_rel_objs, tail_reps)
 
     # Expand MRoot track table
-    p_ml_in_tail = tail_work.find(b"MLoudnessTrackEvent") - 12
-    old_tbl_cnt = None
-    for cand in range(1, 2000):
-        ts = p_ml_in_tail - cand * 10
-        if ts >= 2 and struct.unpack(">H", tail_work[ts - 2 : ts])[0] == cand:
-            if struct.unpack(">H", tail_work[ts : ts + 2])[0] == 1 and struct.unpack(">H", tail_work[p_ml_in_tail - 10 : p_ml_in_tail - 8])[0] == cand:
-                old_tbl_cnt = cand
-                old_table_start = ts
-                break
-    assert old_tbl_cnt is not None, "Không tìm thấy bảng track MRoot trước MLoudnessTrackEvent"
+    mroot_obj = [o for o in objs if o[4] == "MRoot"][0]
+    mroot_end_rel_orig = mroot_obj[3] - old_mtl_end
+    mroot_end_rel_work = mroot_end_rel_orig + (len(tail_work) - len(tail))
+    old_table_start, p_ml_in_tail, old_tbl_cnt = _find_mroot_track_table(tail_work, mroot_end_rel_work)
 
-    new_tbl_cnt = old_tbl_cnt + 2 * len(bus_allocations) + (new_visible_mt_cnt - old_visible_mt_cnt)
+    orig_tbl_s, _, orig_tbl_cnt = _find_mroot_track_table(a_tgt, mroot_obj[3])
+    orig_sz_to_obj = {o[1]: o for o in objs}
+    old_tbl_mt_cnt = sum(
+        1
+        for k in range(orig_tbl_cnt)
+        if (orig_sz_to_obj.get(struct.unpack(">HQ", a_tgt[orig_tbl_s + k * 10 : orig_tbl_s + (k + 1) * 10])[1]) or (None,) * 5)[4]
+        == "MMarkerTrackEvent"
+    )
+    new_tbl_mt_cnt = 1 if marker_track_blob else old_tbl_mt_cnt
+    new_tbl_cnt = old_tbl_cnt + 2 * len(bus_allocations) + (new_tbl_mt_cnt - old_tbl_mt_cnt)
     tail_delta = len(tail_work) - len(tail) + (new_tbl_cnt - old_tbl_cnt) * 10
     tail_mut = bytearray(
         tail_work[: old_table_start - 2]
         + struct.pack(">H", new_tbl_cnt)
-        + (b"\x00" * (new_tbl_cnt * 10))
+        + b"".join(struct.pack(">HQ", k + 1, 0) for k in range(new_tbl_cnt))
         + tail_work[p_ml_in_tail:]
     )
 
-    mroot_obj = [o for o in objs if o[4] == "MRoot"][0]
     parr_obj = [o for o in objs if o[4] == "PArrangement"][0]
     total_arch_delta = delta_mtl + tail_delta
     prefix_mut[mroot_obj[1] : mroot_obj[1] + 8] = struct.pack(">Q", (mroot_obj[3] - mroot_obj[2]) + total_arch_delta)
@@ -1904,7 +2016,7 @@ def organize_cubase_nuendo(
     assert cross_now == 0, f"Crossings before ptr fix: {cross_now}"
 
     # Shift REFs in tail (accounting for any tail_old_defs demotion before p_ml_in_tail)
-    old_p_ml_in_tail = tail.find(b"MLoudnessTrackEvent") - 12
+    _, old_p_ml_in_tail, _ = _find_mroot_track_table(tail, mroot_end_rel_orig)
     tbl_grow = (new_tbl_cnt - old_tbl_cnt) * 10
 
     def _shift_tail_abs(abs_pos: int) -> int:
@@ -1921,10 +2033,12 @@ def organize_cubase_nuendo(
         if emitted_fattr_def:
             expected_defs = {k: v for k, v in expected_defs.items() if v != "FAttributes"}
         new_first_conc = {}
+        new_first_base = {}
         new_ep_sz_off = None
         for o in objs_now:
             if o[5] == "DEF" and o[4] in expected_defs.values():
                 new_first_conc[o[4]] = o[6]
+                new_first_base[o[4]] = o[0]
                 if o[4] == "ElastiquePreset":
                     new_ep_sz_off = o[1]
         assert len(new_first_conc) == len(set(expected_defs.values())), "Missing promoted DEFs"
@@ -1944,6 +2058,9 @@ def organize_cubase_nuendo(
                         assembled[new_pos : new_pos + 8] = _PH_FATTR_REF
                     else:
                         assembled[new_pos : new_pos + 8] = struct.pack(">Q", 0x8000000000000000 | new_first_conc[cname])
+                elif o[6] in old_mate_base_pos_to_name:
+                    cname = old_mate_base_pos_to_name[o[6]]
+                    assembled[new_pos : new_pos + 8] = struct.pack(">Q", 0x8000000000000000 | new_first_base[cname])
                 elif o[6] >= old_mtl_end:
                     assert o[6] < old_mtl_end + old_table_start
                     assembled[new_pos : new_pos + 8] = struct.pack(">Q", 0x8000000000000000 | _shift_tail_abs(o[6]))
@@ -1960,7 +2077,7 @@ def organize_cubase_nuendo(
                 assembled[hit : hit + 8] = rep_pat
                 pos_s = hit + 8
 
-        if need_swap_first and ep_full_bytes is not None:
+        if need_ep_swap:
             p_ep_ph = assembled.find(ep_ph_bytes)
             assert p_ep_ph != -1
             assembled[p_ep_ph : p_ep_ph + 8] = struct.pack(">Q", new_ep_sz_off)
@@ -2268,7 +2385,13 @@ def apply_gain_staging_nuendo(
                 break
     if delta_mt_tbl != 0 and old_tbl_cnt is not None and old_table_start is not None:
         new_tbl_cnt = old_tbl_cnt + delta_mt_tbl
-        reps.append((old_table_start - 2, old_p_ml, struct.pack(">H", new_tbl_cnt) + b"\x00" * (new_tbl_cnt * 10)))
+        reps.append(
+            (
+                old_table_start - 2,
+                old_p_ml,
+                struct.pack(">H", new_tbl_cnt) + b"".join(struct.pack(">HQ", k + 1, 0) for k in range(new_tbl_cnt)),
+            )
+        )
 
     sorted_reps = sorted(reps, key=lambda r: r[0])
 

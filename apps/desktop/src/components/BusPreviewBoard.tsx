@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BUS_COLOR_PALETTE, getVocalBusName, shortBusLabel } from "../busCatalog";
-import { BusDef, CustomBusConfig, LanguageCode, SongSection, TrackItem } from "../types";
+import { BusDef, CustomBusConfig, DawTemplateItem, LanguageCode, SongSection, TrackItem } from "../types";
 import {
   ClearIcon,
   EditIcon,
@@ -86,6 +86,10 @@ interface BusPreviewBoardProps {
   onToggleMtSubfolder?: (v: boolean) => void;
   onToggleMtCopyAudio?: (v: boolean) => void;
   onToggleTargetDaw?: (key: string) => void;
+  availableTemplates?: DawTemplateItem[];
+  selectedTemplates?: Record<string, string | null>;
+  onChangeTemplateForDaw?: (dawId: string, path: string | null) => void;
+  onBrowseTemplateForDaw?: (dawId: string) => void;
   sections?: SongSection[];
   detectMarkers?: boolean;
   onToggleDetectMarkers?: (v: boolean) => void;
@@ -192,6 +196,10 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   onToggleMtSubfolder,
   onToggleMtCopyAudio,
   onToggleTargetDaw,
+  availableTemplates = [],
+  selectedTemplates = {},
+  onChangeTemplateForDaw,
+  onBrowseTemplateForDaw,
   sections = [],
   detectMarkers = true,
   onToggleDetectMarkers,
@@ -1342,6 +1350,55 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 </button>
               )}
             </div>
+
+            {mtTargetDaws.length > 0 && onChangeTemplateForDaw && (
+              <div className="mt-template-strip">
+                <span className="mt-daw-label">
+                  {isVi ? "Template DAW:" : "Templates:"}
+                </span>
+                <div className="mt-template-selects">
+                  {mtTargetDaws.map((dawId) => {
+                    const matching = availableTemplates.filter((t) => t.daw_id === dawId);
+                    const curPath = selectedTemplates[dawId] ?? "";
+                    const hasCustomSelected = Boolean(curPath) && !matching.some((t) => t.path === curPath);
+                    return (
+                      <div key={dawId} className="mt-template-item">
+                        <span className="mt-template-daw-tag">{SHORT_DAW_LABEL[dawId] || dawId}</span>
+                        <select
+                          className="win-select compact"
+                          disabled={isBusy}
+                          value={curPath}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "__browse__") {
+                              onBrowseTemplateForDaw?.(dawId);
+                            } else {
+                              onChangeTemplateForDaw(dawId, val || null);
+                            }
+                          }}
+                          title={curPath || (isVi ? "Project trống (Mặc định Porgan)" : "Blank (Built-in)")}
+                        >
+                          <option value="">{isVi ? "Blank (Mặc định)" : "Blank (Built-in)"}</option>
+                          {matching.map((tpl) => (
+                            <option key={tpl.id} value={tpl.path}>
+                              {tpl.name} ({tpl.source === "user" ? "User" : tpl.source})
+                            </option>
+                          ))}
+                          {hasCustomSelected && (
+                            <option value={curPath}>
+                              {curPath.split(/[/\\]/).pop() || curPath}
+                            </option>
+                          )}
+                          {onBrowseTemplateForDaw && (
+                            <option value="__browse__">{isVi ? "Chọn file..." : "Browse..."}</option>
+                          )}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="mt-dest-bar">
               <span
