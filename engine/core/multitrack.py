@@ -257,6 +257,22 @@ def _pack_nuendo_str(s: str) -> bytes:
     return struct.pack(">I", len(b) + 4) + b + b"\x00\xef\xbb\xbf"
 
 
+def _parse_nuendo_packed_strings(blob: bytes) -> list[tuple[int, int, str]]:
+    """Scan >I len + utf-8 + \\x00\\xef\\xbb\\xbf packed strings inside a Nuendo/Cubase object body."""
+    strs: list[tuple[int, int, str]] = []
+    i = 0
+    n = len(blob)
+    while i + 4 < n:
+        ln = struct.unpack(">I", blob[i : i + 4])[0]
+        if 4 <= ln <= 4096 and i + 4 + ln <= n and blob[i + 4 + ln - 4 : i + 4 + ln] == b"\x00\xef\xbb\xbf":
+            txt = blob[i + 4 : i + 4 + ln - 4].decode("utf-8", errors="replace")
+            strs.append((i, i + 4 + ln, txt))
+            i += 4 + ln
+        else:
+            i += 1
+    return strs
+
+
 def _build_nuendo_base(
     wav_infos: list[dict],
     out_path: str,
@@ -637,6 +653,7 @@ def _build_nuendo_from_template(
     bpm: float,
     ts_num: int,
     ts_den: int,
+    project_doc_path: Optional[str] = None,
 ):
     """Inject new WAV tracks into a user's Nuendo/Cubase template while preserving all template tracks, routing, and FX."""
     tmpl_gz = resource_path(os.path.join("assets", "nuendo_base_template.npr.gz"))
@@ -880,7 +897,20 @@ def _build_nuendo_from_template(
     ga_rel0 = gte_audio[2] - old_mtl_end
     ga_rel_end = gte_audio[3] - old_mtl_end
 
-    # Demote any tail DEFs whose class was newly emitted in idx==0, and insert GTreeEntry leaves
+    # Demote any tail DEFs whose class was newly emitted in idx==0, insert GTreeEntry leaves,
+    # and rewrite tail FNPath entries to point to the target output directory/document.
+    final_doc = os.path.abspath(project_doc_path or out_path)
+    proj_dir = os.path.dirname(final_doc)
+    proj_dir_with_sep = proj_dir if proj_dir.endswith(os.sep) else proj_dir + os.sep
+    parent_dir, folder_name = os.path.split(proj_dir)
+    if not folder_name:
+        folder_name = proj_dir
+        parent_dir_with_sep = ""
+    else:
+        parent_dir_with_sep = parent_dir if parent_dir.endswith(os.sep) else parent_dir + os.sep
+    doc_filename = os.path.basename(final_doc)
+    doc_ext = os.path.splitext(doc_filename)[1].lstrip(".").lower() or "npr"
+
     tail_demoted_pos_to_name: dict[int, str] = {}
     tail_reps: list[tuple[int, int, bytes]] = [
         (ga_rel0 + 10, ga_rel0 + 14, struct.pack(">I", old_audio_cnt + len(wav_infos))),
@@ -890,7 +920,24 @@ def _build_nuendo_from_template(
         if ro[5] == "DEF" and ro[4] in emitted_classes:
             tail_demoted_pos_to_name[ro[6]] = ro[4]
             tail_reps.append((ro[0], ro[1], ph_by_name[ro[4]]))
+    for o in objs_t:
+        if o[4] == "FNPath" and o[0] >= old_mtl_end:
+            strs = _parse_nuendo_packed_strings(a_t[o[2] : o[3]])
+            body_rel = o[2] - old_mtl_end
+            if len(strs) == 2 and (strs[1][2].endswith("\\") or strs[1][2].endswith("/") or ":" in strs[1][2]):
+                tail_reps.append((body_rel + strs[0][0], body_rel + strs[0][1], _pack_nuendo_str(folder_name)))
+                tail_reps.append((body_rel + strs[1][0], body_rel + strs[1][1], _pack_nuendo_str(parent_dir_with_sep)))
+            elif (
+                len(strs) >= 4
+                and strs[0][2].lower().endswith((".npr", ".cpr"))
+                and (strs[3][2].endswith("\\") or strs[3][2].endswith("/") or ":" in strs[3][2])
+            ):
+                tail_reps.append((body_rel + strs[0][0], body_rel + strs[0][1], _pack_nuendo_str(doc_filename)))
+                tail_reps.append((body_rel + strs[1][0], body_rel + strs[1][1], _pack_nuendo_str(doc_ext)))
+                tail_reps.append((body_rel + strs[3][0], body_rel + strs[3][1], _pack_nuendo_str(proj_dir_with_sep)))
     tail_reps.sort(key=lambda r: r[0])
+    for idx_r in range(1, len(tail_reps)):
+        assert tail_reps[idx_r - 1][1] <= tail_reps[idx_r][0], f"Overlapping tail replacements: {tail_reps[idx_r - 1]} vs {tail_reps[idx_r]}"
     tail_reps_abs = [(old_mtl_end + rs, old_mtl_end + re_, rb) for rs, re_, rb in tail_reps]
     tail_work = apply_replacements_with_sizes(tail, tail_rel_objs, tail_reps)
 
@@ -1439,6 +1486,7 @@ def create_projects_from_multitrack(
                         bpm,
                         time_sig_num,
                         time_sig_den,
+                        project_doc_path=out_path,
                     )
                 else:
                     _build_nuendo_base(

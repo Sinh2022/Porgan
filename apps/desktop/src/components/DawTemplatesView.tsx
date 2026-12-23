@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { WRITABLE_DAW_CAPABILITIES } from "../settings/dawCapabilities";
-import { DawTemplateItem, InspectedProject, LanguageCode, TrackItem } from "../types";
+import { CustomBusConfig, DawTemplateItem, InspectedProject, LanguageCode, TrackItem } from "../types";
 import {
   ClearIcon,
   EyeIcon,
@@ -26,6 +26,7 @@ interface DawTemplatesViewProps {
   customTemplateDirs: string[];
   pinnedTemplates: string[];
   includeFactory: boolean;
+  customBuses?: CustomBusConfig[];
   onRefresh: () => void;
   onToggleIncludeFactory: (v: boolean) => void;
   onAddCustomDir: (dir: string) => void;
@@ -53,6 +54,10 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function normPath(p?: string | null): string {
+  return (p || "").trim().replace(/\//g, "\\").toLowerCase();
+}
+
 export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
   lang = "en-US",
   templates,
@@ -61,6 +66,7 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
   defaultTemplates,
   customTemplateDirs,
   includeFactory,
+  customBuses,
   onRefresh,
   onToggleIncludeFactory,
   onAddCustomDir,
@@ -143,7 +149,7 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
       const res = await invoke<InspectedProject>("inspect_project", {
         path: tpl.path,
         groupVocals: true,
-        customBuses: [],
+        customBuses: customBuses ?? [],
       });
       setInspectedMap((p) => ({ ...p, [tpl.id]: res }));
     } catch (e) {
@@ -284,11 +290,15 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
       ) : (
         <div className="templates-grid">
           {filtered.map((tpl) => {
-            const isDefault = defaultTemplates[tpl.daw_id] === tpl.path;
+            const isDefault =
+              tpl.writable && normPath(defaultTemplates[tpl.daw_id]) === normPath(tpl.path);
             const isExpanded = expandedId === tpl.id;
             const inspected = inspectedMap[tpl.id];
             const inspErr = inspectErrMap[tpl.id];
             const isInspecting = inspectingId === tpl.id;
+            const readOnlyHint = isVi
+              ? "Định dạng chỉ đọc (.song) — hãy xuất .dawproject từ Studio One để dùng tạo Project mới"
+              : "Read-only format (.song) — export .dawproject from Studio One to use in Create Project";
 
             return (
               <div key={tpl.id} className={`win-card template-card ${isDefault ? "is-default" : ""}`}>
@@ -302,15 +312,21 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
                   <button
                     type="button"
                     className={`win-icon-btn ${isDefault ? "star-active" : ""}`}
-                    onClick={() => onSetDefaultForDaw(tpl.daw_id, isDefault ? null : tpl.path)}
+                    disabled={!tpl.writable}
+                    onClick={() => {
+                      if (!tpl.writable) return;
+                      onSetDefaultForDaw(tpl.daw_id, isDefault ? null : tpl.path);
+                    }}
                     title={
-                      isDefault
-                        ? isVi
-                          ? "Bỏ mặc định cho DAW này"
-                          : "Unset default for this DAW"
-                        : isVi
-                          ? "Đặt làm Template mặc định khi tạo Project mới"
-                          : "Set as default template for this DAW"
+                      !tpl.writable
+                        ? readOnlyHint
+                        : isDefault
+                          ? isVi
+                            ? "Bỏ mặc định cho DAW này"
+                            : "Unset default for this DAW"
+                          : isVi
+                            ? "Đặt làm Template mặc định khi tạo Project mới"
+                            : "Set as default template for this DAW"
                     }
                   >
                     <StarIcon size={13} />
@@ -366,7 +382,11 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
                   <button
                     type="button"
                     className="win-btn win-btn-accent compact"
-                    onClick={() => onUseTemplate(tpl)}
+                    disabled={!tpl.writable}
+                    onClick={() => {
+                      if (tpl.writable) onUseTemplate(tpl);
+                    }}
+                    title={!tpl.writable ? readOnlyHint : undefined}
                   >
                     <PlayIcon size={11} />
                     <span>{isVi ? "Dùng để tạo Project" : "Use in Create Project"}</span>

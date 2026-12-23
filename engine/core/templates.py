@@ -15,6 +15,19 @@ TEMPLATE_EXT_TO_DAW: dict[str, tuple[str, str, bool]] = {
     ".ardour": ("ardour", "Ardour / Harrison Mixbus (.ardour)", True),
 }
 
+IGNORED_WALK_DIRS: set[str] = {
+    "backup",
+    "backups",
+    "audio",
+    "images",
+    "edits",
+    "fade files",
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".brain",
+}
+
 
 def get_standard_template_dirs() -> list[tuple[str, str, str]]:
     """Return standard DAW template folders as (dir_path, source_kind, folder_hint)."""
@@ -119,6 +132,13 @@ def discover_daw_templates(
     rank_map = {"pinned": 0, "custom": 1, "user": 2, "factory": 3}
     found: dict[str, dict] = {}
     scanned_dirs: list[str] = []
+    scanned_norm: set[str] = set()
+
+    def _add_scanned_dir(ap_dir: str):
+        nk = os.path.normcase(ap_dir)
+        if nk not in scanned_norm:
+            scanned_norm.add(nk)
+            scanned_dirs.append(ap_dir)
 
     def _add_candidate(path_str: str, source: str, hint: str):
         entry = _build_template_entry(path_str, source, hint)
@@ -140,9 +160,10 @@ def discover_daw_templates(
             continue
         ap_dir = os.path.abspath(cdir)
         if os.path.isdir(ap_dir):
-            scanned_dirs.append(ap_dir)
+            _add_scanned_dir(ap_dir)
             hint = os.path.basename(ap_dir) or ap_dir
-            for root, _, files in os.walk(ap_dir):
+            for root, dirnames, files in os.walk(ap_dir):
+                dirnames[:] = [d for d in dirnames if d.lower() not in IGNORED_WALK_DIRS]
                 for fn in files:
                     _add_candidate(os.path.join(root, fn), "custom", hint)
 
@@ -151,9 +172,9 @@ def discover_daw_templates(
         if src_kind == "factory" and not include_factory:
             continue
         ap_dir = os.path.abspath(sdir)
-        if ap_dir not in scanned_dirs:
-            scanned_dirs.append(ap_dir)
-        for root, _, files in os.walk(ap_dir):
+        _add_scanned_dir(ap_dir)
+        for root, dirnames, files in os.walk(ap_dir):
+            dirnames[:] = [d for d in dirnames if d.lower() not in IGNORED_WALK_DIRS]
             for fn in files:
                 _add_candidate(os.path.join(root, fn), src_kind, hint)
 

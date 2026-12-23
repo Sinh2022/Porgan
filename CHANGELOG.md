@@ -2,11 +2,14 @@
 
 All notable changes to **Porgan** are documented in this file.
 
-## [2.2.0] - 2026-12-18
+## [2.2.0] - 2026-12-23
 
 ### Added
-- **Centralized Settings Center (Schema v7, P0–P2) & 36-Language Localization**:
-  - Replaced the fragmented configuration views with an 11-category Settings center (`General & Workflow`, `Project Safety`, `DAW & Export`, `Track Organization & Buses`, `Tempo & Analysis`, `Silence Cutting`, `Song Structure & Markers`, `Gain-Staging`, `DAW Compatibility`, `Network & Updates`, `Diagnostics & Maintenance`) with live Search & highlight jump, `Reset this category`, and `Reset All Settings` (preserving `Recent Projects`).
+- **Streamlined Dual Workflows & Native DAW Templates (`engine/core/templates.py`, `DawTemplatesView.tsx`)**:
+  - Focused navigation around **Create New Project** (from raw `.wav` stems) and a unified **Organize Project** workspace with **`Bus Organize`** and **`Gain-Staging`** tabs sharing the active project.
+  - Added **DAW Templates** discovery (`list-templates` / `list_daw_templates`) scanning user/custom/pinned DAW templates on disk (`.npr`, `.cpr`, `.flp`, `.dawproject`, `.rpp`, `.als`, `.tracktionedit`, `.ardour`) so new multitrack projects inherit existing DAW routing, Control Room, and loaded VST/FX chains.
+- **Centralized Settings Center (Schema v9, 9 Categories) & 36-Language Localization**:
+  - Consolidated Settings into 9 focused categories (`General & Workflow`, `DAW & Export`, `Track Organization & Buses`, `Tempo & Analysis`, `Silence Cutting`, `Gain-Staging`, `DAW Compatibility`, `Network & Updates`, `Diagnostics & Maintenance`) with live Search & highlight jump, `Reset this category`, and `Reset All Settings` (preserving `Recent Projects` and custom template paths).
   - Converted `ConfigModal.tsx` (`Ctrl+,`) into a compact Quick Settings shortcut sharing the canonical `useSettingsStore` state (`idle` / `dirty` / `saving` / `saved` / `error` + Retry + atomic `settings.json.tmp` -> `settings.json` persistence with `settings.json.prev` rollback).
   - Hardened safety & validation: verified `.bak` backup before overwrite (aborting on backup failure) + final confirmation dialog, `check_dir_writable` pre-flight check, verified WAV copy count/bytes (`mtCopyAudio`), strict Python sidecar parameter validation, and safe numeric inputs preserving valid `0` values (`window_bars=0`, `fade_ms=0`, `fade_in_ms=0`, `align_window_sec=0`).
   - Exposed Gain-Staging advanced parameters (`min_gain_diff_db`, `phrase_hold_diff_db`, `fade_ms`), Silence pre/post padding (`pad_pre_sec`, `pad_post_sec`), and Custom Bus classifier keywords wired end-to-end into `engine/core/classifier.py` and `engine/cli.py`.
@@ -25,6 +28,9 @@ All notable changes to **Porgan** are documented in this file.
   - Preserves `-4 dB` default clip gain headroom when Gain-Staging is not run.
 
 ### Fixed
+- Rewrote `tail` `FNPath` entries in `_build_nuendo_from_template` so projects created from native Nuendo/Cubase templates point to the new output folder and document name instead of the template's original path.
+- Drained `stderr` asynchronously in the Rust sidecar runner (`run_engine_command`) to prevent pipe deadlocks and surface Python tracebacks on unexpected engine exits.
+- Fixed multi-file template pinning stale closures, case-insensitive path matching, read-only `.song` template guards, and ignored `Backup/`/`Audio/` subfolders during template discovery.
 - Fixed Nuendo/Cubase `MMarkerTrackEvent` insertion offset so marker tracks are placed after `Stereo Out` rather than splitting base class tags.
 - Fixed Nuendo/Cubase `_split_track_audio_events()` 3-slot fade-walker and fade DEF/REF reconciliation when processing tracks with pre-existing `MFadeIn`/`MFadeOut` objects or partial track selections.
 

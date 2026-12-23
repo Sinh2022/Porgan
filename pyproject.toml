@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "porgan"
-version = "2.1.0"
+version = "2.2.0"
 description = "Porgan — Automated multi-DAW Bus Folder organizer, color sync, BPM & Key detector, grid-snapped silence cutter, and multitrack project creator."
 readme = "README.md"
 license = { text = "MIT" }

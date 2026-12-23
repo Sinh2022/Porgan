@@ -1667,14 +1667,22 @@ def test_native_daw_templates():
         if seed_npr != target_tpl_npr:
             shutil.move(seed_npr, target_tpl_npr)
 
+        backup_sub = os.path.join(custom_dir, "Backup")
+        os.makedirs(backup_sub, exist_ok=True)
+        shutil.copy2(target_tpl_npr, os.path.join(backup_sub, "ShouldIgnore.npr"))
+
         pinned_rpp = os.path.join(td, "PinnedMix.rpp")
         with open(pinned_rpp, "w", encoding="utf-8") as f:
             f.write("<REAPER_PROJECT 0.1 \"7.0\"\n  TEMPO 128 4 4\n  <TRACK\n    NAME \"Master Print\"\n  >\n>\n")
 
-        disc = discover_daw_templates(custom_dirs=[custom_dir], pinned_files=[pinned_rpp], include_factory=False)
+        dup_dir = custom_dir.upper() if os.name == "nt" else custom_dir
+        disc = discover_daw_templates(custom_dirs=[custom_dir, dup_dir], pinned_files=[pinned_rpp], include_factory=False)
         by_name = {t["name"]: t for t in disc["templates"]}
         assert "StudioMaster" in by_name and by_name["StudioMaster"]["source"] == "custom"
         assert "PinnedMix" in by_name and by_name["PinnedMix"]["source"] == "pinned"
+        assert "ShouldIgnore" not in by_name, "Backup/ subfolder should be pruned during template discovery"
+        norm_scanned = [os.path.normcase(d) for d in disc["scanned_dirs"]]
+        assert len(norm_scanned) == len(set(norm_scanned)), f"Duplicate scanned_dirs: {disc['scanned_dirs']}"
 
         out_dir = os.path.join(td, "out")
         res = create_projects_from_multitrack(
@@ -1693,6 +1701,28 @@ def test_native_daw_templates():
         assert len(res["outputs"]) == 2
         for o in res["outputs"]:
             assert os.path.isfile(o["output_path"]), f"Missing template output {o['output_path']}"
+        # Verify Nuendo template FNPath was rewritten to out_dir and passes validate_nuendo_arch
+        from engine.core.multitrack import _parse_nuendo_packed_strings
+        from engine.daws.cubase_nuendo import _find_chunk_indices, load_rif2_chunks, parse_arch_objects, validate_nuendo_arch
+
+        npr_out = [o["output_path"] for o in res["outputs"] if o["output_path"].endswith(".npr")][0]
+        _, cs_out = load_rif2_chunks(npr_out)
+        a_out = cs_out[_find_chunk_indices(cs_out)[0]][3]
+        validate_nuendo_arch(a_out)
+        _, objs_out, _ = parse_arch_objects(a_out)
+        mtl_out = [o for o in objs_out if o[4] == "MTrackList"][0]
+        fn_strs = [
+            s[2]
+            for o in objs_out
+            if o[4] == "FNPath" and o[0] >= mtl_out[3]
+            for s in _parse_nuendo_packed_strings(a_out[o[2] : o[3]])
+        ]
+        assert any("out" == s.lower() or "fromtemplate_organized.npr" == s.lower() for s in fn_strs), (
+            f"Expected rewritten FNPath strings pointing to out_dir, got: {fn_strs}"
+        )
+        assert not any("MyTemplates" in s or "StudioMaster" in s for s in fn_strs), (
+            f"Old template FNPath leaked into output: {fn_strs}"
+        )
         # Ensure original template files were untouched
         assert os.path.getsize(pinned_rpp) < 256
 

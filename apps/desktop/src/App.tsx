@@ -1921,57 +1921,92 @@ export const App: React.FC = () => {
               customTemplateDirs={settings.customTemplateDirs || []}
               pinnedTemplates={settings.pinnedTemplates || []}
               includeFactory={Boolean(settings.includeFactoryTemplates)}
+              customBuses={settings.busConfigs}
               onRefresh={() => void refreshTemplates()}
               onToggleIncludeFactory={(v) =>
                 updateSettings({ includeFactoryTemplates: v }, { immediate: true })
               }
               onAddCustomDir={(dir) => {
-                if (!settings.customTemplateDirs.includes(dir)) {
-                  updateSettings(
-                    { customTemplateDirs: [...settings.customTemplateDirs, dir] },
-                    { immediate: true }
-                  );
-                }
-              }}
-              onRemoveCustomDir={(dir) =>
+                const norm = dir.trim().replace(/\//g, "\\").toLowerCase();
+                if (!norm) return;
                 updateSettings(
-                  { customTemplateDirs: settings.customTemplateDirs.filter((d) => d !== dir) },
+                  (prev) => {
+                    if (prev.customTemplateDirs.some((d) => d.trim().replace(/\//g, "\\").toLowerCase() === norm)) {
+                      return prev;
+                    }
+                    return { ...prev, customTemplateDirs: [...prev.customTemplateDirs, dir.trim()] };
+                  },
                   { immediate: true }
-                )
-              }
+                );
+              }}
+              onRemoveCustomDir={(dir) => {
+                const norm = dir.trim().replace(/\//g, "\\").toLowerCase();
+                updateSettings(
+                  (prev) => ({
+                    ...prev,
+                    customTemplateDirs: prev.customTemplateDirs.filter(
+                      (d) => d.trim().replace(/\//g, "\\").toLowerCase() !== norm
+                    ),
+                  }),
+                  { immediate: true }
+                );
+              }}
               onAddPinnedFile={(path) => {
-                if (!settings.pinnedTemplates.includes(path)) {
-                  updateSettings(
-                    { pinnedTemplates: [...settings.pinnedTemplates, path] },
-                    { immediate: true }
-                  );
-                }
-              }}
-              onRemovePinnedFile={(path) =>
+                const norm = path.trim().replace(/\//g, "\\").toLowerCase();
+                if (!norm) return;
                 updateSettings(
-                  { pinnedTemplates: settings.pinnedTemplates.filter((p) => p !== path) },
+                  (prev) => {
+                    if (prev.pinnedTemplates.some((p) => p.trim().replace(/\//g, "\\").toLowerCase() === norm)) {
+                      return prev;
+                    }
+                    return { ...prev, pinnedTemplates: [...prev.pinnedTemplates, path.trim()] };
+                  },
                   { immediate: true }
-                )
-              }
+                );
+              }}
+              onRemovePinnedFile={(path) => {
+                const norm = path.trim().replace(/\//g, "\\").toLowerCase();
+                updateSettings(
+                  (prev) => {
+                    const nextDefaults = { ...(prev.defaultTemplates || {}) };
+                    for (const [dawId, defPath] of Object.entries(nextDefaults)) {
+                      if (defPath && defPath.trim().replace(/\//g, "\\").toLowerCase() === norm) {
+                        nextDefaults[dawId] = null;
+                      }
+                    }
+                    return {
+                      ...prev,
+                      pinnedTemplates: prev.pinnedTemplates.filter(
+                        (p) => p.trim().replace(/\//g, "\\").toLowerCase() !== norm
+                      ),
+                      defaultTemplates: nextDefaults,
+                    };
+                  },
+                  { immediate: true }
+                );
+              }}
               onSetDefaultForDaw={(dawId, path) =>
                 updateSettings(
-                  {
+                  (prev) => ({
+                    ...prev,
                     defaultTemplates: {
-                      ...(settings.defaultTemplates || {}),
+                      ...(prev.defaultTemplates || {}),
                       [dawId]: path,
                     },
-                  },
+                  }),
                   { immediate: true }
                 )
               }
               onUseTemplate={(tpl) => {
+                if (!tpl.writable) return;
                 setMtTemplateOverrides((prev) => ({ ...prev, [tpl.daw_id]: tpl.path }));
-                if (!settings.mtTargetDaws.includes(tpl.daw_id)) {
-                  updateSettings(
-                    { mtTargetDaws: [...settings.mtTargetDaws, tpl.daw_id] },
-                    { immediate: true }
-                  );
-                }
+                updateSettings(
+                  (prev) =>
+                    prev.mtTargetDaws.includes(tpl.daw_id)
+                      ? prev
+                      : { ...prev, mtTargetDaws: [...prev.mtTargetDaws, tpl.daw_id] },
+                  { immediate: true }
+                );
                 navigateToView("multitrack");
               }}
             />

@@ -91,6 +91,26 @@ async fn run_engine_command(
         .stdout
         .take()
         .ok_or_else(|| "Không đọc được stdout từ engine.".to_string())?;
+    let stderr_task = child.stderr.take().map(|stderr| {
+        tokio::spawn(async move {
+            let mut err_reader = BufReader::new(stderr).lines();
+            let mut lines: Vec<String> = Vec::new();
+            let mut total_bytes: usize = 0;
+            while let Ok(Some(line)) = err_reader.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                total_bytes += trimmed.len() + 1;
+                lines.push(trimmed.to_string());
+                while lines.len() > 24 || (total_bytes > 8192 && lines.len() > 1) {
+                    let removed = lines.remove(0);
+                    total_bytes = total_bytes.saturating_sub(removed.len() + 1);
+                }
+            }
+            lines.join("\n")
+        })
+    });
     let mut reader = BufReader::new(stdout).lines();
 
     let mut final_result: Option<Value> = None;
@@ -113,6 +133,10 @@ async fn run_engine_command(
         .wait()
         .await
         .map_err(|e| format!("Lỗi chờ tiến trình engine: {e}"))?;
+    let stderr_tail = match stderr_task {
+        Some(handle) => handle.await.unwrap_or_default(),
+        None => String::new(),
+    };
 
     if let Some(p) = temp_req_path {
         let _ = tokio::fs::remove_file(p).await;
@@ -131,10 +155,18 @@ async fn run_engine_command(
                 Err(err_msg.to_string())
             }
         }
-        None => Err(format!(
-            "Engine kết thúc với mã {} nhưng không trả về kết quả.",
-            status.code().unwrap_or(-1)
-        )),
+        None => {
+            let code = status.code().unwrap_or(-1);
+            if stderr_tail.is_empty() {
+                Err(format!(
+                    "Engine kết thúc với mã {code} nhưng không trả về kết quả."
+                ))
+            } else {
+                Err(format!(
+                    "Engine kết thúc với mã {code} nhưng không trả về kết quả.\n{stderr_tail}"
+                ))
+            }
+        }
     }
 }
 
