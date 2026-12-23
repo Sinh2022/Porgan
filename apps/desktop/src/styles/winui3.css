@@ -3668,7 +3668,8 @@ html, body, #root {
 
 /* Pro-Audio 2/3-Column Grids, Clean DAW Cards & Unclipped Compatibility Matrix */
 .st-cat-stack {
-  max-width: 960px;
+  max-width: none;
+  width: 100%;
   gap: 18px;
 }
 .st-stack-section {
@@ -4643,7 +4644,7 @@ html, body, #root {
   flex-direction: column;
   gap: var(--section-gap);
   padding: 4px 4px 20px;
-  max-width: 1120px;
+  width: 100%;
 }
 
 .ws-empty-header {
