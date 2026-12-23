@@ -38,13 +38,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             className="win-nav-toggle"
             onClick={onToggleCollapse}
+            aria-expanded={!collapsed}
             aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
             title={collapsed ? t("nav.expand") : t("nav.collapse")}
           >
             <MenuIcon size={15} />
           </button>
         </div>
-        {!collapsed && <div className="win-nav-header">{t("app.workspace")}</div>}
         {topItems.map((item) => {
           const active = activeView === item.id;
           return (
@@ -58,7 +58,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <span className="win-nav-pill" />
               <span className="win-nav-icon">{item.icon}</span>
-              {!collapsed && <span className="win-nav-label">{item.label}</span>}
+              <span className="win-nav-label" aria-hidden={collapsed}>
+                {item.label}
+              </span>
             </button>
           );
         })}
@@ -76,7 +78,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="win-nav-icon">
             <SettingsIcon size={16} />
           </span>
-          {!collapsed && <span className="win-nav-label">{t("nav.settings")}</span>}
+          <span className="win-nav-label" aria-hidden={collapsed}>
+            {t("nav.settings")}
+          </span>
         </button>
       </div>
     </aside>
