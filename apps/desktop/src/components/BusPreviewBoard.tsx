@@ -575,57 +575,65 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   return (
     <div className={`preview-board ${dragState?.active ? "is-dragging-track" : ""}`}>
       {/* STAGE 1 (TOP): Import & Audio Analysis Bar */}
-      <div className="win-card stage-import-bar">
+      <div className="stage-import-bar">
         <div className="preview-header-main">
           <div className="preview-title-block">
             <div className="preview-title-row">
               <h2 className="preview-title" title={subtitle}>
                 {title}
               </h2>
+              <span className="ws-meta-sep">•</span>
               {mode === "existing" ? (
                 <>
-                  <span className="win-pill accent">{dawBadge}</span>
-                  <span className="win-pill">
+                  <span className="ws-meta-item">{dawBadge}</span>
+                  <span className="ws-meta-sep">•</span>
+                  <span className="ws-meta-item num">
                     {isVi
                       ? `${tracks.length} track`
                       : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`}
                   </span>
                 </>
               ) : (
-                <span className={`win-pill ${selectedCount === 0 ? "warn" : "accent"}`}>
-                  {selectedCount}/{tracks.length} Audio
+                <span className={`ws-meta-item num ${selectedCount === 0 ? "warn-text" : ""}`}>
+                  {selectedCount}/{tracks.length} {isVi ? "file" : "files"}
                 </span>
               )}
 
               {analysisLoading ? (
-                <span className="win-pill">
-                  {isVi ? "Đang đo BPM & Key..." : "Detecting BPM & Key..."}
-                </span>
+                <>
+                  <span className="ws-meta-sep">•</span>
+                  <span className="ws-meta-item">
+                    {isVi ? "Đang đo BPM & Key..." : "Detecting BPM & Key..."}
+                  </span>
+                </>
               ) : (
                 <>
                   {bpm !== null && (
-                    <button
-                      type="button"
-                      className={`win-pill bpm-pill ${bpmIsDefault ? "warn" : "success"}`}
-                      disabled={isBusy || !onReanalyzeAudio || (mode === "multitrack" && selectedCount === 0)}
-                      onClick={onReanalyzeAudio}
-                      aria-label={isVi ? "Đo lại BPM và Key" : "Re-analyze BPM & Key"}
-                      title={
-                        onReanalyzeAudio
-                          ? isVi
-                            ? `Bấm để đo lại BPM & Key${bpmConfidence ? ` (Tin cậy ${Math.round(bpmConfidence * 100)}%)` : ""}`
-                            : `Click to re-analyze BPM & Key${bpmConfidence ? ` (${Math.round(bpmConfidence * 100)}% confidence)` : ""}`
-                          : undefined
-                      }
-                    >
-                      {bpm.toFixed(1)} BPM{bpmIsDefault ? (isVi ? " (Mặc định)" : " (Default)") : ""}
-                      {onReanalyzeAudio && <RefreshIcon size={10} />}
-                    </button>
+                    <>
+                      <span className="ws-meta-sep">•</span>
+                      <button
+                        type="button"
+                        className={`ws-meta-btn num ${bpmIsDefault ? "warn-text" : ""}`}
+                        disabled={isBusy || !onReanalyzeAudio || (mode === "multitrack" && selectedCount === 0)}
+                        onClick={onReanalyzeAudio}
+                        aria-label={isVi ? "Đo lại BPM và Key" : "Re-analyze BPM & Key"}
+                        title={
+                          onReanalyzeAudio
+                            ? isVi
+                              ? `Bấm để đo lại BPM & Key${bpmConfidence ? ` (Tin cậy ${Math.round(bpmConfidence * 100)}%)` : ""}`
+                              : `Click to re-analyze BPM & Key${bpmConfidence ? ` (${Math.round(bpmConfidence * 100)}% confidence)` : ""}`
+                            : undefined
+                        }
+                      >
+                        {bpm.toFixed(1)} BPM{bpmIsDefault ? (isVi ? " (Default)" : " (Default)") : ""}
+                        {onReanalyzeAudio && <RefreshIcon size={10} />}
+                      </button>
+                    </>
                   )}
                   {bpm !== null && onToggleBpmOctave && (
                     <button
                       type="button"
-                      className="win-pill octave-pill"
+                      className="ws-meta-btn num"
                       disabled={isBusy}
                       onClick={onToggleBpmOctave}
                       aria-label={`Đổi nhanh sang ${bpm < 100 ? (bpm * 2).toFixed(1) : (bpm / 2).toFixed(1)} BPM`}
@@ -635,16 +643,19 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                     </button>
                   )}
                   {keyInfo?.key && (
-                    <span
-                      className="win-pill key-pill"
-                      title={`Key: ${keyInfo.key} (${keyInfo.camelot}) • Tin cậy ${Math.round(
-                        keyInfo.confidence * 100
-                      )}%${keyInfo.a4_hz ? ` • A4=${keyInfo.a4_hz.toFixed(1)}Hz` : ""}${
-                        keyInfo.alt_key ? ` • Gần nhất: ${keyInfo.alt_key} (${keyInfo.alt_camelot})` : ""
-                      }`}
-                    >
-                      {keyInfo.key} • {keyInfo.camelot}
-                    </span>
+                    <>
+                      <span className="ws-meta-sep">•</span>
+                      <span
+                        className="ws-meta-item"
+                        title={`Key: ${keyInfo.key} (${keyInfo.camelot}) • ${Math.round(
+                          keyInfo.confidence * 100
+                        )}%${keyInfo.a4_hz ? ` • A4=${keyInfo.a4_hz.toFixed(1)}Hz` : ""}${
+                          keyInfo.alt_key ? ` • Alt: ${keyInfo.alt_key} (${keyInfo.alt_camelot})` : ""
+                        }`}
+                      >
+                        {keyInfo.key} ({keyInfo.camelot})
+                      </span>
+                    </>
                   )}
                 </>
               )}
@@ -745,7 +756,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
       {/* STAGE 2 (MIDDLE): Interactive Audio List + Bus Groups Matrix */}
       <div className="board-split">
         {/* Left Pane: Master Audio / Track List */}
-        <section className="win-card audio-pool-card">
+        <section className="audio-pool-card">
           <div className="audio-pool-header">
             <span className="audio-pool-title">
               {mode === "multitrack"
@@ -891,15 +902,11 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                         disabled={isBusy}
                         aria-haspopup="menu"
                         aria-label={`Đổi Bus cho ${trk.name} (hiện tại ${busKey === "UNGROUPED" ? "Ngoài Bus" : busKey})`}
-                        title="Bấm để chọn Bus khác (thay thế kéo thả)"
+                        title="Click to reassign Bus"
                         onClick={(e) => openBusPicker(e, trk)}
-                        style={{
-                          color: busColor,
-                          borderColor: `${busColor}55`,
-                          backgroundColor: `${busColor}18`,
-                        }}
                       >
-                        {shortBusLabel(busKey)}
+                        <span className="audio-bus-dot" style={{ backgroundColor: busColor }} />
+                        <span>{shortBusLabel(busKey)}</span>
                       </button>
                     ) : (
                       <button
@@ -1250,8 +1257,8 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
         </section>
       </div>
 
-      {/* STAGE 3 (BOTTOM): Export / Create Project Deck */}
-      <div className="win-card stage-export-deck">
+      {/* STAGE 3 (BOTTOM): Export / Create Project Command Bar */}
+      <div className="stage-export-deck">
         {mode === "multitrack" ? (
           <>
             <div className="mt-compact-row">

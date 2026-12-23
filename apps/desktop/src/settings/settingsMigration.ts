@@ -114,6 +114,7 @@ function migrateSystem(raw: unknown): SystemSettings {
       skipUAC: typeof gen.skipUAC === "boolean" ? gen.skipUAC : DEFAULT_SYSTEM_SETTINGS.general.skipUAC,
       language: isSupportedLanguage(gen.language) ? gen.language : DEFAULT_SYSTEM_SETTINGS.general.language,
       theme: gen.theme === "light" || gen.theme === "dark" || gen.theme === "system" ? gen.theme : DEFAULT_SYSTEM_SETTINGS.general.theme,
+      density: gen.density === "compact" || gen.density === "comfortable" ? gen.density : DEFAULT_SYSTEM_SETTINGS.general.density,
       transparency: finiteOrDefault(gen.transparency, DEFAULT_SYSTEM_SETTINGS.general.transparency, 0, 50),
     },
     notifications: {

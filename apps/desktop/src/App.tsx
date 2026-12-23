@@ -205,6 +205,7 @@ export const App: React.FC = () => {
   const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [recentFilter, setRecentFilter] = useState("");
+  const [recentSort, setRecentSort] = useState<"recent" | "name" | "daw">("recent");
   const [organizeMode, setOrganizeMode] = useState<OrganizeMode>("bus");
   const [discoveredTemplates, setDiscoveredTemplates] = useState<DawTemplateItem[]>([]);
   const [scannedTemplateDirs, setScannedTemplateDirs] = useState<string[]>([]);
@@ -1134,12 +1135,14 @@ export const App: React.FC = () => {
           : "dark"
         : th;
     root.setAttribute("data-theme", resolvedTheme);
+    root.setAttribute("data-density", effectiveSystem.general.density || "compact");
     root.setAttribute("data-reduce-motion", effectiveSystem.general.disableAnimations ? "true" : "false");
     const alpha = Math.max(0.45, Math.min(1, 1 - (effectiveSystem.general.transparency || 0) / 100));
     root.style.setProperty("--shell-bg-alpha", alpha.toFixed(2));
     invoke("set_window_theme", { theme: th }).catch(() => {});
   }, [
     effectiveSystem.general.theme,
+    effectiveSystem.general.density,
     effectiveSystem.general.transparency,
     effectiveSystem.general.disableAnimations,
   ]);
@@ -1584,7 +1587,6 @@ export const App: React.FC = () => {
       <TitleBar
         canGoBack={canGoBack && !isBusy}
         onBack={handleBack}
-        breadcrumb={titleBreadcrumb}
         lang={effectiveLang}
       />
 
@@ -1602,7 +1604,17 @@ export const App: React.FC = () => {
 
         <main className={`app-workspace ${isWorkspaceLoaded ? "board-mode" : ""}`}>
           {activeView === "existing" && (
-            <div className="organize-mode-bar">
+            <div className="organize-header-strip">
+              <div className="organize-header-top">
+                <h1 className="ws-page-title">{isVi ? "SẮP XẾP PROJECT" : "ORGANIZE PROJECT"}</h1>
+                {(inspectedProject || gsAnalysis) && (
+                  <span className="organize-project-meta">
+                    {organizeMode === "bus"
+                      ? inspectedProject?.project_name || gsAnalysis?.project_name
+                      : gsAnalysis?.project_name || inspectedProject?.project_name}
+                  </span>
+                )}
+              </div>
               <div className="organize-mode-tabs" role="tablist">
                 <button
                   type="button"
@@ -1627,66 +1639,72 @@ export const App: React.FC = () => {
                   <span>{t("organize.modeGainstage")}</span>
                 </button>
               </div>
-              {(inspectedProject || gsAnalysis) && (
-                <span className="organize-mode-project-pill">
-                  {organizeMode === "bus"
-                    ? inspectedProject?.project_name || gsAnalysis?.project_name
-                    : gsAnalysis?.project_name || inspectedProject?.project_name}
-                </span>
-              )}
             </div>
           )}
 
           {activeView === "existing" && organizeMode === "bus" && !inspectedProject && (
-            <div className="empty-state">
-              <div className="win-card hero-drop-card">
-                <div className="hero-icon-badge">
-                  <LayersIcon size={26} />
-                </div>
-                <h1 className="hero-title">{t("hero.existingTitle")}</h1>
-                <div className="hero-actions">
-                  <button className="win-btn accent lg" onClick={browseProjectFile}>
-                    <FolderIcon size={15} /> {t("hero.chooseProject")}
+            <div className="ws-empty-screen">
+              <div className="ws-empty-header">
+                <span className="ws-section-label">{isVi ? "NGUỒN PROJECT" : "SOURCE"}</span>
+                <div className="ws-header-actions">
+                  <button type="button" className="win-btn accent" onClick={browseProjectFile}>
+                    <FolderIcon size={14} /> {t("hero.chooseProject")}
                   </button>
-                  <button className="win-btn lg" onClick={browseMultitrackFolder}>
-                    <MusicNoteIcon size={15} /> {t("hero.chooseFolder")}
+                  <button type="button" className="win-btn" onClick={browseMultitrackFolder}>
+                    <MusicNoteIcon size={14} /> {t("hero.chooseFolder")}
+                  </button>
+                  <button
+                    type="button"
+                    className="win-btn subtle"
+                    onClick={() => setConfigOpen(true)}
+                    title="Ctrl+,"
+                  >
+                    <SlidersIcon size={13} /> {t("cmd.config")}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="hero-config-chip"
-                  onClick={() => setConfigOpen(true)}
-                  title="Ctrl+,"
-                >
-                  <SlidersIcon size={12} /> {t("cmd.config")}: {configSummary}
-                  {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
-                </button>
               </div>
 
+              <button
+                type="button"
+                className="ws-dropzone"
+                onClick={browseProjectFile}
+              >
+                <FolderIcon size={18} />
+                <span>
+                  {isVi ? "Kéo thả file Project DAW hoặc bấm để chọn" : "Drop DAW project file or click to browse"}
+                </span>
+              </button>
+
               {settings.recent.length > 0 && (
-                <div>
-                  <div className="section-heading">{effectiveLang === "vi-VN" ? "Mở gần đây" : "Recent"}</div>
-                  <div className="recent-grid">
-                    {settings.recent.slice(0, 4).map((r) => (
-                      <button
-                        key={r.output_path + r.timestamp}
-                        className="win-card recent-card"
-                        onClick={() =>
-                          r.kind === "existing"
-                            ? loadExistingProject(r.path, false)
-                            : loadMultitrack([r.path], false)
-                        }
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div className="recent-title">{r.title}</div>
-                          <div className="recent-sub">
-                            {r.subtitle}
-                            {r.bpm ? ` • ${r.bpm} BPM` : ""}
-                          </div>
-                        </div>
-                        <span className="win-pill">{r.timestamp}</span>
-                      </button>
-                    ))}
+                <div className="ws-recent-block">
+                  <div className="ws-section-label">{isVi ? "PROJECT GẦN ĐÂY" : "RECENT PROJECTS"}</div>
+                  <div className="ws-table-wrap">
+                    <table className="ws-table">
+                      <thead>
+                        <tr>
+                          <th>{isVi ? "Project" : "Project Name"}</th>
+                          <th>DAW</th>
+                          <th className="num">{isVi ? "Cập nhật" : "Last Opened"}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {settings.recent.slice(0, 6).map((r) => (
+                          <tr
+                            key={r.output_path + r.timestamp}
+                            className="ws-table-row-click"
+                            onClick={() =>
+                              r.kind === "existing"
+                                ? loadExistingProject(r.path, false)
+                                : loadMultitrack([r.path], false)
+                            }
+                          >
+                            <td className="ws-td-strong">{r.title}</td>
+                            <td className="ws-td-muted">{r.subtitle}</td>
+                            <td className="num ws-td-muted">{r.timestamp}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -1750,30 +1768,72 @@ export const App: React.FC = () => {
           )}
 
           {activeView === "multitrack" && !inspectedMt && (
-            <div className="empty-state">
-              <div className="win-card hero-drop-card">
-                <div className="hero-icon-badge">
-                  <MusicNoteIcon size={26} />
-                </div>
-                <h1 className="hero-title">{t("hero.multitrackTitle")}</h1>
-                <div className="hero-actions">
-                  <button className="win-btn accent lg" onClick={browseMultitrackFolder}>
-                    <FolderIcon size={15} /> {t("hero.chooseFolder")}
+            <div className="ws-empty-screen">
+              <div className="ws-empty-header">
+                <h1 className="ws-page-title">{isVi ? "TẠO PROJECT MỚI" : "NEW MULTITRACK PROJECT"}</h1>
+                <div className="ws-header-actions">
+                  <button type="button" className="win-btn accent" onClick={browseMultitrackWavs}>
+                    <MusicNoteIcon size={14} /> {t("hero.chooseFiles")}
                   </button>
-                  <button className="win-btn lg" onClick={browseMultitrackWavs}>
-                    {t("hero.chooseFiles")}
+                  <button type="button" className="win-btn" onClick={browseMultitrackFolder}>
+                    <FolderIcon size={14} /> {t("hero.chooseFolder")}
+                  </button>
+                  <button
+                    type="button"
+                    className="win-btn subtle"
+                    onClick={() => setConfigOpen(true)}
+                    title="Ctrl+,"
+                  >
+                    <SlidersIcon size={13} /> {t("cmd.config")}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="hero-config-chip"
-                  onClick={() => setConfigOpen(true)}
-                  title="Ctrl+,"
-                >
-                  <SlidersIcon size={12} /> {t("cmd.config")}: {configSummary}
-                  {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
-                </button>
               </div>
+
+              <div className="ws-section-label">{isVi ? "NGUỒN AUDIO" : "SOURCE"}</div>
+              <button
+                type="button"
+                className="ws-dropzone"
+                onClick={browseMultitrackWavs}
+              >
+                <MusicNoteIcon size={18} />
+                <span>
+                  {isVi ? "Kéo thả file audio hoặc thư mục — bấm để chọn" : "Drop audio files or folders — click to browse"}
+                </span>
+              </button>
+
+              {settings.recent.length > 0 && (
+                <div className="ws-recent-block">
+                  <div className="ws-section-label">{isVi ? "PROJECT GẦN ĐÂY" : "RECENT PROJECTS"}</div>
+                  <div className="ws-table-wrap">
+                    <table className="ws-table">
+                      <thead>
+                        <tr>
+                          <th>{isVi ? "Project" : "Project Name"}</th>
+                          <th>DAW</th>
+                          <th className="num">{isVi ? "Cập nhật" : "Last Opened"}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {settings.recent.slice(0, 6).map((r) => (
+                          <tr
+                            key={r.output_path + r.timestamp}
+                            className="ws-table-row-click"
+                            onClick={() =>
+                              r.kind === "existing"
+                                ? loadExistingProject(r.path, false)
+                                : loadMultitrack([r.path], false)
+                            }
+                          >
+                            <td className="ws-td-strong">{r.title}</td>
+                            <td className="ws-td-muted">{r.subtitle}</td>
+                            <td className="num ws-td-muted">{r.timestamp}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -2026,110 +2086,145 @@ export const App: React.FC = () => {
 
           {activeView === "recent" && (
             <div className="recent-view">
-              <div className="bus-toolbar">
-                <div>
-                  <h2 className="preview-title">{t("recent.title")}</h2>
-                </div>
-                <div className="bus-toolbar-right">
+              <div className="ws-empty-header">
+                <h1 className="ws-page-title">{isVi ? "PROJECT GẦN ĐÂY" : "RECENT PROJECTS"}</h1>
+                <div className="ws-header-actions">
                   {settings.recent.length > 0 && (
-                    <input
-                      type="search"
-                      className="win-input compact"
-                      style={{ width: 220 }}
-                      placeholder={isVi ? "Lọc project gần đây..." : "Filter recent projects..."}
-                      value={recentFilter}
-                      onChange={(e) => setRecentFilter(e.target.value)}
-                    />
-                  )}
-                  {settings.recent.length > 0 && (
-                    <button
-                      className="win-btn subtle"
-                      onClick={() => updateSettings({ recent: [] })}
-                      title={isVi ? "Chỉ xóa lịch sử trong Porgan, không xóa file trên ổ đĩa" : "Clear history list only (keeps files on disk)"}
-                    >
-                      {t("recent.clearAll")}
-                    </button>
+                    <>
+                      <input
+                        type="search"
+                        className="win-input compact"
+                        style={{ width: 220 }}
+                        placeholder={isVi ? "Tìm project..." : "Search recent..."}
+                        value={recentFilter}
+                        onChange={(e) => setRecentFilter(e.target.value)}
+                      />
+                      <select
+                        className="win-select compact"
+                        aria-label={isVi ? "Sắp xếp" : "Sort"}
+                        value={recentSort}
+                        onChange={(e) => setRecentSort(e.target.value as "recent" | "name" | "daw")}
+                      >
+                        <option value="recent">{isVi ? "Mở gần đây" : "Last Opened"}</option>
+                        <option value="name">{isVi ? "Tên Project" : "Name"}</option>
+                        <option value="daw">DAW</option>
+                      </select>
+                      <button
+                        className="win-btn compact subtle"
+                        onClick={() => updateSettings({ recent: [] })}
+                        title={isVi ? "Chỉ xóa lịch sử trong Porgan, không xóa file trên ổ đĩa" : "Clear history list only (keeps files on disk)"}
+                      >
+                        {t("recent.clearAll")}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
               {settings.recent.length === 0 ? (
-                <div className="win-card recent-empty-card">
-                  <FolderIcon size={28} />
-                  <h3>{t("recent.empty")}</h3>
-                  <div className="recent-empty-actions">
-                    <button className="win-btn accent" onClick={browseProjectFile}>
-                      <FolderIcon size={14} /> {t("hero.chooseProject")}
+                <div className="templates-empty-flat">
+                  <FolderIcon size={22} />
+                  <span>{t("recent.empty")}</span>
+                  <div className="ws-header-actions">
+                    <button className="win-btn accent compact" onClick={browseProjectFile}>
+                      <FolderIcon size={13} /> {t("hero.chooseProject")}
                     </button>
-                    <button className="win-btn" onClick={browseMultitrackFolder}>
-                      <MusicNoteIcon size={14} /> {t("hero.chooseFolder")}
+                    <button className="win-btn compact" onClick={browseMultitrackFolder}>
+                      <MusicNoteIcon size={13} /> {t("hero.chooseFolder")}
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="recent-grid">
-                  {settings.recent
-                    .filter((r) => {
-                      const q = recentFilter.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        r.title.toLowerCase().includes(q) ||
-                        r.subtitle.toLowerCase().includes(q) ||
-                        r.output_path.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((r) => {
-                      const targetGs = r.output_path || r.path;
-                      const canGs = /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(targetGs);
-                      return (
-                        <div key={r.output_path + r.timestamp} className="win-card recent-card">
-                          <div
-                            style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
-                            onClick={() =>
-                              r.kind === "existing"
-                                ? loadExistingProject(r.path, false)
-                                : loadMultitrack([r.path], false)
-                            }
-                          >
-                            <div className="recent-title">{r.title}</div>
-                            <div className="recent-sub" title={r.output_path}>
-                              {r.subtitle}
-                              {r.bpm ? ` • ${r.bpm} BPM` : ""} • {r.output_path}
-                            </div>
-                          </div>
-                          {canGs && (
-                            <button
-                              type="button"
-                              className="win-btn compact"
-                              onClick={() => loadGainStageProject(targetGs)}
-                              title={isVi ? "Mở trong Auto Gain-Staging" : "Open in Auto Gain-Staging"}
+                <div className="ws-table-wrap">
+                  <table className="ws-table">
+                    <thead>
+                      <tr>
+                        <th>{isVi ? "Project" : "Project"}</th>
+                        <th>DAW</th>
+                        <th className="num">BPM</th>
+                        <th className="num">{isVi ? "Thời gian" : "Last Opened"}</th>
+                        <th>{isVi ? "Đường dẫn" : "Path"}</th>
+                        <th className="num" style={{ width: 110 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {settings.recent
+                        .filter((r) => {
+                          const q = recentFilter.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            r.title.toLowerCase().includes(q) ||
+                            r.subtitle.toLowerCase().includes(q) ||
+                            r.output_path.toLowerCase().includes(q)
+                          );
+                        })
+                        .slice()
+                        .sort((a, b) => {
+                          if (recentSort === "name") return a.title.localeCompare(b.title);
+                          if (recentSort === "daw") return a.subtitle.localeCompare(b.subtitle);
+                          return 0;
+                        })
+                        .map((r) => {
+                          const targetGs = r.output_path || r.path;
+                          const canGs = /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(targetGs);
+                          return (
+                            <tr
+                              key={r.output_path + r.timestamp}
+                              className="ws-table-row-click"
+                              onClick={() =>
+                                r.kind === "existing"
+                                  ? loadExistingProject(r.path, false)
+                                  : loadMultitrack([r.path], false)
+                              }
                             >
-                              <MeterIcon size={12} />
-                            </button>
-                          )}
-                          <button
-                            className="win-btn compact"
-                            onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
-                          >
-                            {isVi ? "Mở" : "Open"}
-                          </button>
-                          <button
-                            type="button"
-                            className="win-icon-btn recent-remove-btn"
-                            aria-label={`Remove ${r.title}`}
-                            title={isVi ? "Xóa khỏi danh sách gần đây" : "Remove from recent list"}
-                            onClick={() =>
-                              updateSettings({
-                                recent: settings.recent.filter(
-                                  (item) => !(item.output_path === r.output_path && item.timestamp === r.timestamp)
-                                ),
-                              })
-                            }
-                          >
-                            <ClearIcon size={11} />
-                          </button>
-                        </div>
-                      );
-                    })}
+                              <td className="ws-td-strong">{r.title}</td>
+                              <td className="ws-td-muted">{r.subtitle}</td>
+                              <td className="num ws-td-muted">{r.bpm ? r.bpm : "—"}</td>
+                              <td className="num ws-td-muted">{r.timestamp}</td>
+                              <td className="mono-path ws-td-path" title={r.output_path}>
+                                {r.output_path}
+                              </td>
+                              <td className="num" onClick={(e) => e.stopPropagation()}>
+                                <div className="ws-row-actions">
+                                  {canGs && (
+                                    <button
+                                      type="button"
+                                      className="win-icon-btn"
+                                      onClick={() => loadGainStageProject(targetGs)}
+                                      title={isVi ? "Mở trong Gain-Staging" : "Open in Gain-Staging"}
+                                    >
+                                      <MeterIcon size={12} />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="win-icon-btn"
+                                    onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
+                                    title={isVi ? "Mở thư mục" : "Reveal in Explorer"}
+                                  >
+                                    <FolderIcon size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="win-icon-btn"
+                                    aria-label={`Remove ${r.title}`}
+                                    title={isVi ? "Xóa khỏi danh sách gần đây" : "Remove from recent"}
+                                    onClick={() =>
+                                      updateSettings({
+                                        recent: settings.recent.filter(
+                                          (item) => !(item.output_path === r.output_path && item.timestamp === r.timestamp)
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    <ClearIcon size={11} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
@@ -2451,17 +2546,12 @@ export const App: React.FC = () => {
       {isDragging && (
         <div className="drop-overlay">
           <div className="drop-overlay-box">
-            <LayersIcon size={34} />
+            <LayersIcon size={28} />
             <h3>
               {effectiveLang === "vi-VN"
-                ? "Thả vào đây để nạp Project hoặc Multitrack WAV"
-                : "Drop DAW Project or Multitrack WAV here"}
+                ? "Thả để nạp Project hoặc Audio"
+                : "Drop Project or Audio Files"}
             </h3>
-            <p>
-              {effectiveLang === "vi-VN"
-                ? "Hỗ trợ file Project DAW (.npr, .cpr, .flp, .als, .rpp...) hoặc thư mục WAV"
-                : "Supports DAW projects (.npr, .cpr, .flp, .als, .rpp...) or WAV folders"}
-            </p>
           </div>
         </div>
       )}

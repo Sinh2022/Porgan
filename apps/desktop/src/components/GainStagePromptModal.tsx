@@ -1,4 +1,5 @@
-import React, { useEffect } from "react";
+import React, { useRef } from "react";
+import { useModalFocusTrap } from "../hooks/useModalFocusTrap";
 import { GainStageConfigState, LanguageCode } from "../types";
 import { ClearIcon, ExternalIcon, FolderOpenIcon, MeterIcon, PlayIcon } from "./Icons";
 
@@ -43,17 +44,8 @@ export const GainStagePromptModal: React.FC<GainStagePromptModalProps> = ({
   onOpenInDaw,
   onClose,
 }) => {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isBusy) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, isBusy, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocusTrap(open, dialogRef, onClose, { canClose: !isBusy });
 
   if (!open) return null;
   const isVi = lang === "vi-VN";
@@ -66,6 +58,7 @@ export const GainStagePromptModal: React.FC<GainStagePromptModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="cfg-modal gs-prompt-modal"
         role="dialog"
         aria-modal="true"

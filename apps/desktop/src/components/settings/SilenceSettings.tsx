@@ -40,12 +40,14 @@ export const SilenceSettings: React.FC<SilenceSettingsProps> = ({
         <section className="st-group">
           <div className="st-group-head-row">
             <h3 className="st-group-title">{isVi ? "Preset cắt im lặng" : "Presets"}</h3>
-            {s.preset === "custom" && (
-              <span className="win-pill accent">{isVi ? "Tùy chỉnh" : "Custom"}</span>
-            )}
+            <span className="ws-td-muted" style={{ fontSize: 11.5 }}>
+              {s.preset === "custom"
+                ? isVi ? "Tùy chỉnh" : "Custom"
+                : SILENCE_PRESETS[s.preset]?.desc}
+            </span>
           </div>
 
-          <div className="cfg-preset-grid">
+          <div className="st-segmented-bar" role="group" aria-label={isVi ? "Preset cắt im lặng" : "Silence Presets"}>
             {(["natural", "standard", "tight"] as const).map((key) => {
               const p = SILENCE_PRESETS[key];
               return (
@@ -53,11 +55,11 @@ export const SilenceSettings: React.FC<SilenceSettingsProps> = ({
                   key={key}
                   type="button"
                   disabled={!s.enabled}
-                  className={`cfg-preset-card ${s.preset === key ? "active" : ""}`}
+                  className={`st-seg-btn ${s.preset === key ? "active" : ""}`}
+                  title={p.desc}
                   onClick={() => onUpdateSilence(p.values, true)}
                 >
-                  <span className="cfg-preset-name">{isVi ? p.labelVi : p.label}</span>
-                  <span className="cfg-preset-desc">{p.desc}</span>
+                  {isVi ? p.labelVi : p.label}
                 </button>
               );
             })}

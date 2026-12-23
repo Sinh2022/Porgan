@@ -78,6 +78,15 @@ try {
   assert.equal(m.settings.silence.pad_pre_sec, 0.05);
   assert.equal(m.settings.gainstage.window_bars, 0);
   assert.equal(m.settings.gainstage.fade_ms, 0);
+  assert.equal(m.settings.system.general.density, "compact");
+  assert.equal(
+    mig.migrateSettings({ system: { general: { density: "comfortable" } } }, "C:\\Projects").settings.system.general.density,
+    "comfortable"
+  );
+  assert.equal(
+    mig.migrateSettings({ system: { general: { density: "invalid" } } }, "C:\\Projects").settings.system.general.density,
+    "compact"
+  );
   assert.equal(m.settings.recent.length, 1);
 
   // 4. Malformed import rejected

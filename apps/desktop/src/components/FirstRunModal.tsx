@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { useModalFocusTrap } from "../hooks/useModalFocusTrap";
 import { SUPPORTED_LANGUAGES } from "../i18n/locales";
 import { WRITABLE_DAW_CAPABILITIES } from "../settings/dawCapabilities";
 import { AppSettings, LanguageCode } from "../types";
-import { ClearIcon, FolderIcon, SparklesIcon } from "./Icons";
+import { ClearIcon, FolderIcon } from "./Icons";
 
 interface FirstRunModalProps {
   open: boolean;
@@ -29,6 +30,7 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
     settings.mtTargetDaws.length > 0 ? settings.mtTargetDaws : ["nuendo"]
   );
   const [outDir, setOutDir] = useState<string>(settings.mtOutDir || defaultOutDir);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -38,17 +40,7 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
     }
   }, [open, settings, defaultOutDir]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onSkip();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onSkip]);
+  useModalFocusTrap(open, dialogRef, onSkip);
 
   if (!open) return null;
   const isVi = language === "vi-VN";
@@ -82,16 +74,16 @@ export const FirstRunModal: React.FC<FirstRunModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="cfg-modal onboard-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={isVi ? "Thiết lập nhanh Porgan" : "Porgan Quick Setup"}
+        aria-label={isVi ? "Thiết lập ban đầu" : "Initial Setup"}
       >
         <div className="cfg-header">
           <div className="cfg-title-wrap">
-            <SparklesIcon size={15} className="cfg-title-icon" />
             <h3 className="cfg-title">
-              {isVi ? "Chào mừng đến với Porgan — Thiết lập nhanh" : "Welcome to Porgan — Quick Setup"}
+              {isVi ? "Thiết lập ban đầu" : "Initial Setup"}
             </h3>
           </div>
           <button type="button" className="win-icon-btn" onClick={onSkip} aria-label="Close">

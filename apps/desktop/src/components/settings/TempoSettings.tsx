@@ -36,6 +36,12 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
     : isVi ? "Chờ nạp Project / Audio" : "Pending Project / Audio";
 
   const effectiveValue = bpmCheck.value ?? projectBpm ?? detectedBpm;
+  const statusKind: "manual" | "ok" | "pending" =
+    bpmCheck.value !== null
+      ? "manual"
+      : projectBpm !== null || detectedBpm !== null
+      ? "ok"
+      : "pending";
   const precedenceTip = isVi
     ? "Thứ tự ưu tiên: BPM thủ công (20–300) > Tempo gốc của Project (nếu không phải 120/130 mặc định) > Tự động đo từ WAV."
     : "Precedence rule: Valid Manual BPM Override (20–300) > Project Tempo (unless factory default 120/130 with Auto-Detect enabled) > Audio Detection.";
@@ -43,7 +49,7 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
   return (
     <div className="st-cat-stack">
       <div className="st-status-banner">
-        <span className="st-status-dot ok" />
+        <span className={`st-status-dot ${statusKind}`} />
         <span>
           <strong>
             {isVi ? "Nguồn BPM hiệu lực:" : "Effective BPM source:"} {effectiveSource}
@@ -119,12 +125,8 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
           highlighted={highlightedId === "detectMarkers"}
           onChange={(v) => onUpdateSettings({ detectMarkers: v })}
         />
-        <div className="st-pill-wrap" style={{ marginTop: 8 }}>
-          {SONG_STRUCTURE_LABELS.map((lbl) => (
-            <span key={lbl} className="win-pill accent">
-              {lbl}
-            </span>
-          ))}
+        <div className="st-marker-labels-line">
+          {SONG_STRUCTURE_LABELS.join(" · ")}
         </div>
         <div style={{ marginTop: 10 }}>
           <button type="button" className="win-btn" onClick={onOpenGainStageWorkspace}>

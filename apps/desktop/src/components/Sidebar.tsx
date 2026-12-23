@@ -17,19 +17,17 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onSelectView,
-  recentCount,
-  templateCount = 0,
   collapsed,
   onToggleCollapse,
   isBusy = false,
   lang = "en-US",
 }) => {
   const t = createT(lang);
-  const topItems: { id: AppView; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const topItems: { id: AppView; label: string; icon: React.ReactNode }[] = [
     { id: "multitrack", label: t("nav.multitrack"), icon: <MusicNoteIcon size={16} /> },
     { id: "existing", label: t("nav.existing"), icon: <LayersIcon size={16} /> },
-    { id: "templates", label: t("nav.templates"), icon: <TemplateIcon size={16} />, badge: templateCount || undefined },
-    { id: "recent", label: t("nav.recent"), icon: <ClockIcon size={16} />, badge: recentCount || undefined },
+    { id: "templates", label: t("nav.templates"), icon: <TemplateIcon size={16} /> },
+    { id: "recent", label: t("nav.recent"), icon: <ClockIcon size={16} /> },
   ];
 
   return (
@@ -61,9 +59,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="win-nav-pill" />
               <span className="win-nav-icon">{item.icon}</span>
               {!collapsed && <span className="win-nav-label">{item.label}</span>}
-              {!collapsed && item.badge !== undefined && (
-                <span className="win-nav-badge">{item.badge}</span>
-              )}
             </button>
           );
         })}

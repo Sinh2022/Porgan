@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useModalFocusTrap } from "../hooks/useModalFocusTrap";
 import { createT } from "../i18n";
 import { GitHubReportKind, LanguageCode, LogEntry, SystemSettings } from "../types";
 import { ClearIcon, ExternalIcon } from "./Icons";
@@ -41,6 +42,8 @@ export const GitHubReportModal: React.FC<GitHubReportModalProps> = ({
     error?: string;
   } | null>(null);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (open) {
       setKind(initialKind);
@@ -51,17 +54,7 @@ export const GitHubReportModal: React.FC<GitHubReportModalProps> = ({
     }
   }, [open, initialKind, initialTitle, initialDescription]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, submitting, onClose]);
+  useModalFocusTrap(open, dialogRef, onClose, { canClose: !submitting });
 
   if (!open) return null;
 
@@ -116,7 +109,7 @@ export const GitHubReportModal: React.FC<GitHubReportModalProps> = ({
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
     >
-      <div className="cfg-modal gh-report-modal" role="dialog" aria-modal="true" aria-label={t("report.modalTitle")}>
+      <div ref={dialogRef} className="cfg-modal gh-report-modal" role="dialog" aria-modal="true" aria-label={t("report.modalTitle")}>
         <div className="cfg-header">
           <div className="cfg-title-wrap">
             <h3 className="cfg-title">{t("report.modalTitle")}</h3>

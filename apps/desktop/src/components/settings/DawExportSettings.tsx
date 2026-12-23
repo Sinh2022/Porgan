@@ -75,7 +75,7 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
         <h3 className="st-group-title">{isVi ? "Thư mục xuất Multitrack mặc định" : "Default Output Folder"}</h3>
         <div
           data-setting-id="mtOutDir"
-          className={`st-block-card ${highlightedId === "mtOutDir" ? "st-row-highlight" : ""}`}
+          className={`st-flat-block ${highlightedId === "mtOutDir" ? "st-row-highlight" : ""}`}
         >
           <div className="st-row-label-line">
             <span className="st-row-label">
@@ -165,25 +165,23 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
           data-setting-id="mtTargetDaws"
           className={`st-daw-grid ${highlightedId === "mtTargetDaws" ? "st-row-highlight" : ""}`}
         >
-          {WRITABLE_DAW_CAPABILITIES.map((daw) => {
+            {WRITABLE_DAW_CAPABILITIES.map((daw) => {
             const checked = settings.mtTargetDaws.includes(daw.id);
             const isPartial = daw.silenceFades === "partial" || daw.gainStage === "partial";
             return (
-              <label key={daw.id} className={`st-daw-card ${checked ? "selected" : ""}`} title={daw.summary}>
-                <div className="st-daw-card-top">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleDaw(daw.id)}
-                  />
-                  <span className="st-daw-name">{daw.name}</span>
-                  <span className="st-daw-ext">{daw.ext}</span>
-                  {isPartial && (
-                    <span className="st-cap-pill partial" title={daw.limitationNote}>
-                      Partial
-                    </span>
-                  )}
-                </div>
+              <label key={daw.id} className={`st-daw-check-row ${checked ? "selected" : ""}`} title={daw.summary}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleDaw(daw.id)}
+                />
+                <span className="st-daw-name">{daw.name}</span>
+                <span className="st-daw-ext mono-path">{daw.ext}</span>
+                {isPartial && (
+                  <span className="st-cap-text partial" title={daw.limitationNote}>
+                    Partial
+                  </span>
+                )}
               </label>
             );
           })}

@@ -84,66 +84,51 @@ const BusManagerRow: React.FC<{
   };
 
   return (
-    <div
-      data-setting-id={bus.id === "VOCAL BUS" ? "groupVocals" : undefined}
-      className={`st-bus-row ${!isEnabled ? "disabled" : ""} ${highlighted ? "st-row-highlight" : ""}`}
-      title={desc}
-    >
-      <div className="st-bus-main">
-        <label className="cfg-color-swatch" style={{ backgroundColor: bus.hex_color }}>
+    <>
+      <tr
+        data-setting-id={bus.id === "VOCAL BUS" ? "groupVocals" : undefined}
+        className={`st-bus-tr ${!isEnabled ? "disabled" : ""} ${highlighted ? "st-row-highlight" : ""}`}
+        title={desc}
+      >
+        <td style={{ width: 34 }}>
+          <label className="cfg-color-swatch" style={{ backgroundColor: bus.hex_color }}>
+            <input
+              type="color"
+              className="cfg-color-native"
+              aria-label={`Color for ${bus.name}`}
+              value={isValidHexColor(bus.hex_color) ? bus.hex_color : "#79ADC2"}
+              onChange={(e) => {
+                const hex = e.target.value.toUpperCase();
+                setHexDraft(hex);
+                setRowErr(null);
+                onUpdate(bus.id, { hex_color: hex });
+              }}
+            />
+          </label>
+        </td>
+        <td>
           <input
-            type="color"
-            className="cfg-color-native"
-            aria-label={`Color for ${bus.name}`}
-            value={isValidHexColor(bus.hex_color) ? bus.hex_color : "#60CDFF"}
-            onChange={(e) => {
-              const hex = e.target.value.toUpperCase();
-              setHexDraft(hex);
-              setRowErr(null);
-              onUpdate(bus.id, { hex_color: hex });
-            }}
+            type="text"
+            className="cfg-bus-name-input"
+            aria-label={`Bus name ${bus.name}`}
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
-        </label>
-
-        <div className="st-bus-fields">
-          <div className="st-bus-top-line">
-            <input
-              type="text"
-              className="cfg-bus-name-input"
-              aria-label={`Bus name ${bus.name}`}
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onBlur={commitName}
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            />
-            <input
-              type="text"
-              className="st-hex-input"
-              aria-label={`HEX color for ${bus.name}`}
-              value={hexDraft}
-              maxLength={7}
-              onChange={(e) => commitHex(e.target.value)}
-            />
-            <span className={`cfg-bus-badge ${bus.isCustom ? "custom" : ""}`}>
-              {bus.isCustom ? (isVi ? "Tùy chỉnh" : "Custom") : isVi ? "Mặc định" : "Built-in"}
-            </span>
-            {bus.id === "VOCAL BUS" && (
-              <HelpTooltip
-                text={
-                  isVi
-                    ? "Gom các track Vocal vào VOCAL BUS. Tắt để giữ track Vocal ở cấp ngoài cùng."
-                    : "Routes classified vocal tracks into VOCAL BUS. Disable to keep vocal tracks ungrouped at top level."
-                }
-              />
-            )}
-            {trackCount !== null && (
-              <span className="st-bus-count">{trackCount} trk</span>
-            )}
-          </div>
           {rowErr && <div className="st-inline-err">{rowErr}</div>}
-        </div>
-
-        <div className="st-bus-actions">
+        </td>
+        <td style={{ width: 88 }}>
+          <input
+            type="text"
+            className="st-hex-input mono-path"
+            aria-label={`HEX color for ${bus.name}`}
+            value={hexDraft}
+            maxLength={7}
+            onChange={(e) => commitHex(e.target.value)}
+          />
+        </td>
+        <td style={{ width: 108 }}>
           <button
             type="button"
             className="win-btn compact st-kw-btn"
@@ -153,7 +138,23 @@ const BusManagerRow: React.FC<{
             {isVi ? "Từ khóa" : "Keywords"}
             {(bus.keywords?.length || 0) > 0 ? ` (${bus.keywords!.length})` : ""}
           </button>
-
+        </td>
+        <td className="ws-td-muted" style={{ width: 76 }}>
+          {bus.isCustom ? (isVi ? "Tùy chỉnh" : "Custom") : isVi ? "Mặc định" : "Built-in"}
+          {bus.id === "VOCAL BUS" && (
+            <HelpTooltip
+              text={
+                isVi
+                  ? "Gom các track Vocal vào VOCAL BUS. Tắt để giữ track Vocal ở cấp ngoài cùng."
+                  : "Routes classified vocal tracks into VOCAL BUS. Disable to keep vocal tracks ungrouped at top level."
+              }
+            />
+          )}
+        </td>
+        <td className="num ws-td-muted" style={{ width: 52 }}>
+          {trackCount !== null ? trackCount : "—"}
+        </td>
+        <td className="num" style={{ width: 74 }}>
           {bus.isCustom ? (
             <button
               type="button"
@@ -165,7 +166,7 @@ const BusManagerRow: React.FC<{
               <TrashIcon size={12} />
             </button>
           ) : isCatchAll ? (
-            <span className="cfg-bus-locked st-bus-always-on">{isVi ? "Luôn bật" : "Always on"}</span>
+            <span className="cfg-bus-locked st-bus-always-on">{isVi ? "Luôn bật" : "Locked"}</span>
           ) : (
             <button
               type="button"
@@ -178,32 +179,28 @@ const BusManagerRow: React.FC<{
               <span className="win-switch-thumb" />
             </button>
           )}
-        </div>
-      </div>
-
+        </td>
+      </tr>
       {kwOpen && (
-        <div className="st-bus-kw-box">
-          <input
-            type="text"
-            className="win-input compact"
-            placeholder={
-              isVi
-                ? "Nhập từ khóa cách nhau bởi dấu phẩy (VD: sax, solo horn, sub808)"
-                : "Comma-separated track keywords (e.g. sax, solo horn, sub808)"
-            }
-            title={
-              isVi
-                ? "Khớp trực tiếp trong Python classifier khi nạp hoặc xuất project."
-                : "Matched directly by the Python classifier during inspect and export."
-            }
-            value={kwDraft}
-            onChange={(e) => setKwDraft(e.target.value)}
-            onBlur={commitKeywords}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-        </div>
+        <tr className="st-bus-kw-tr">
+          <td colSpan={7}>
+            <input
+              type="text"
+              className="win-input compact"
+              placeholder={
+                isVi
+                  ? "Nhập từ khóa cách nhau bởi dấu phẩy (VD: sax, solo horn, sub808)"
+                  : "Comma-separated track keywords (e.g. sax, solo horn, sub808)"
+              }
+              value={kwDraft}
+              onChange={(e) => setKwDraft(e.target.value)}
+              onBlur={commitKeywords}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            />
+          </td>
+        </tr>
       )}
-    </div>
+    </>
   );
 };
 
@@ -330,12 +327,20 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
         </div>
         {addErr && <div className="st-inline-err">{addErr}</div>}
 
-        {customBuses.length > 0 && (
-          <div className="st-bus-subsec">
-            <div className="st-subsec-label">
-              {isVi ? `Bus tùy chỉnh (${customBuses.length})` : `Custom Buses (${customBuses.length})`}
-            </div>
-            <div className="st-bus-list">
+        <div className="ws-table-wrap" style={{ marginTop: 8 }}>
+          <table className="ws-table st-bus-table">
+            <thead>
+              <tr>
+                <th />
+                <th>{isVi ? "Tên Bus" : "Name"}</th>
+                <th>HEX</th>
+                <th>{isVi ? "Từ khóa" : "Keywords"}</th>
+                <th>{isVi ? "Loại" : "Type"}</th>
+                <th className="num">Trk</th>
+                <th className="num">{isVi ? "Bật" : "Active"}</th>
+              </tr>
+            </thead>
+            <tbody>
               {customBuses.map((b) => (
                 <BusManagerRow
                   key={b.id}
@@ -346,27 +351,19 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
                   onRequestDelete={handleDeleteRequest}
                 />
               ))}
-            </div>
-          </div>
-        )}
-
-        <div className="st-bus-subsec">
-          <div className="st-subsec-label">
-            {isVi ? `Bus mặc định (${builtinBuses.length})` : `Built-in Buses (${builtinBuses.length})`}
-          </div>
-          <div className="st-bus-list">
-            {builtinBuses.map((b) => (
-              <BusManagerRow
-                key={b.id}
-                bus={b}
-                isVi={isVi}
-                trackCount={trackCounts ? trackCounts.get(b.name) || 0 : null}
-                highlighted={b.id === "VOCAL BUS" && highlightedId === "groupVocals"}
-                onUpdate={onUpdateBusConfig}
-                onRequestDelete={handleDeleteRequest}
-              />
-            ))}
-          </div>
+              {builtinBuses.map((b) => (
+                <BusManagerRow
+                  key={b.id}
+                  bus={b}
+                  isVi={isVi}
+                  trackCount={trackCounts ? trackCounts.get(b.name) || 0 : null}
+                  highlighted={b.id === "VOCAL BUS" && highlightedId === "groupVocals"}
+                  onUpdate={onUpdateBusConfig}
+                  onRequestDelete={handleDeleteRequest}
+                />
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 

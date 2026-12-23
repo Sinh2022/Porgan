@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
+import { useModalFocusTrap } from "../hooks/useModalFocusTrap";
 import { SILENCE_PRESETS } from "../settings/settingsDefaults";
 import { validateBpmOverride } from "../settings/settingsValidation";
 import {
@@ -57,24 +58,14 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
   onOpenSettingsCategory,
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const s = settings.silence;
   const isVi = lang === "vi-VN";
   const bpmCheck = validateBpmOverride(s.bpm_override);
   const enabledBusCount = (settings.busConfigs || []).filter((b) => b.enabled !== false).length;
 
-  useEffect(() => {
-    if (!open) return;
-    closeBtnRef.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useModalFocusTrap(open, dialogRef, onClose, { initialFocusRef: closeBtnRef });
 
   if (!open) return null;
 
@@ -91,6 +82,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="cfg-modal cfg-modal-compact"
         role="dialog"
         aria-modal="true"

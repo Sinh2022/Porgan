@@ -1,11 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { WRITABLE_DAW_CAPABILITIES } from "../settings/dawCapabilities";
 import { CustomBusConfig, DawTemplateItem, InspectedProject, LanguageCode, TrackItem } from "../types";
 import {
   ClearIcon,
-  EyeIcon,
   FolderIcon,
   FolderOpenIcon,
   PlayIcon,
@@ -79,10 +78,10 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
   const isVi = lang === "vi-VN";
   const [dawFilter, setDawFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectingId, setInspectingId] = useState<string | null>(null);
   const [inspectedMap, setInspectedMap] = useState<Record<string, InspectedProject>>({});
   const [inspectErrMap, setInspectErrMap] = useState<Record<string, string>>({});
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const dawCounts = useMemo(() => {
     const map: Record<string, number> = { all: templates.length };
@@ -105,6 +104,40 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
       );
     });
   }, [templates, dawFilter, query]);
+
+  const selectedTpl = useMemo(
+    () => filtered.find((t) => t.id === selectedId) || filtered[0] || null,
+    [filtered, selectedId]
+  );
+
+  useEffect(() => {
+    if (!selectedTpl) return;
+    if (selectedId !== selectedTpl.id) {
+      setSelectedId(selectedTpl.id);
+    }
+    if (inspectedMap[selectedTpl.id] || inspectErrMap[selectedTpl.id] || inspectingId === selectedTpl.id) {
+      return;
+    }
+    let active = true;
+    setInspectingId(selectedTpl.id);
+    invoke<InspectedProject>("inspect_project", {
+      path: selectedTpl.path,
+      groupVocals: true,
+      customBuses: customBuses ?? [],
+    })
+      .then((res) => {
+        if (active) setInspectedMap((p) => ({ ...p, [selectedTpl.id]: res }));
+      })
+      .catch((e) => {
+        if (active) setInspectErrMap((p) => ({ ...p, [selectedTpl.id]: String(e) }));
+      })
+      .finally(() => {
+        if (active) setInspectingId(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedTpl, selectedId, inspectedMap, inspectErrMap, inspectingId, customBuses]);
 
   const handleBrowseFolder = async () => {
     const sel = await openDialog({
@@ -132,101 +165,44 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
     }
   };
 
-  const handleInspect = async (tpl: DawTemplateItem) => {
-    if (expandedId === tpl.id && inspectedMap[tpl.id]) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(tpl.id);
-    if (inspectedMap[tpl.id]) return;
-    setInspectingId(tpl.id);
-    setInspectErrMap((p) => {
-      const n = { ...p };
-      delete n[tpl.id];
-      return n;
-    });
-    try {
-      const res = await invoke<InspectedProject>("inspect_project", {
-        path: tpl.path,
-        groupVocals: true,
-        customBuses: customBuses ?? [],
-      });
-      setInspectedMap((p) => ({ ...p, [tpl.id]: res }));
-    } catch (e) {
-      setInspectErrMap((p) => ({ ...p, [tpl.id]: String(e) }));
-    } finally {
-      setInspectingId(null);
-    }
+  const sourceBadgeLabel = (src: DawTemplateItem["source"]) => {
+    if (src === "user") return "User";
+    if (src === "factory") return "Factory";
+    if (src === "custom") return "Custom";
+    return "Pinned";
   };
 
-  const sourceBadgeLabel = (src: DawTemplateItem["source"]) => {
-    if (src === "user") return isVi ? "DAW User" : "User";
-    if (src === "factory") return isVi ? "Mặc định DAW" : "Factory";
-    if (src === "custom") return isVi ? "Thư mục thêm" : "Custom Dir";
-    return isVi ? "Đã ghim" : "Pinned";
-  };
+  const selectedIsDefault = Boolean(
+    selectedTpl &&
+      selectedTpl.writable &&
+      normPath(defaultTemplates[selectedTpl.daw_id]) === normPath(selectedTpl.path)
+  );
+  const selectedInspected = selectedTpl ? inspectedMap[selectedTpl.id] : undefined;
+  const selectedInspectErr = selectedTpl ? inspectErrMap[selectedTpl.id] : undefined;
+  const selectedInspecting = Boolean(selectedTpl && inspectingId === selectedTpl.id);
+  const readOnlyHint = isVi
+    ? "Định dạng chỉ đọc (.song) — xuất .dawproject từ Studio One để dùng tạo Project"
+    : "Read-only format (.song) — export .dawproject from Studio One to use";
 
   return (
     <div className="templates-view">
-      <div className="bus-toolbar">
-        <div>
-          <h2 className="preview-title">
-            {isVi ? "DAW Templates" : "DAW Templates"}
-          </h2>
-        </div>
-        <div className="bus-toolbar-right">
-          <button type="button" className="win-btn compact" onClick={handleBrowseFolder}>
-            <FolderIcon size={12} /> {isVi ? "+ Thêm thư mục" : "+ Add Folder"}
-          </button>
-          <button type="button" className="win-btn compact" onClick={handleBrowseFile}>
-            <PlusIcon size={12} /> {isVi ? "+ Thêm file" : "+ Add File"}
-          </button>
-          <button
-            type="button"
-            className="win-btn compact"
-            disabled={loading}
-            onClick={onRefresh}
-            title={isVi ? "Quét lại template" : "Rescan template folders"}
+      <div className="ws-empty-header">
+        <h1 className="ws-page-title">{isVi ? "DAW TEMPLATES" : "DAW TEMPLATES"}</h1>
+        <div className="ws-header-actions">
+          <select
+            className="win-select compact"
+            aria-label={isVi ? "Lọc theo DAW" : "Filter by DAW"}
+            value={dawFilter}
+            onChange={(e) => setDawFilter(e.target.value)}
           >
-            <RefreshIcon size={12} /> {loading ? (isVi ? "Đang quét..." : "Scanning...") : (isVi ? "Làm mới" : "Refresh")}
-          </button>
-        </div>
-      </div>
+            <option value="all">{isVi ? "Tất cả DAW" : "All DAWs"} ({dawCounts.all || 0})</option>
+            {WRITABLE_DAW_CAPABILITIES.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({dawCounts[d.id] || 0})
+              </option>
+            ))}
+          </select>
 
-      <div className="templates-filter-bar">
-        <div className="templates-daw-pills">
-          <button
-            type="button"
-            className={`win-chip compact ${dawFilter === "all" ? "selected" : ""}`}
-            onClick={() => setDawFilter("all")}
-          >
-            {isVi ? "Tất cả" : "All"} ({dawCounts.all || 0})
-          </button>
-          {WRITABLE_DAW_CAPABILITIES.map((d) => {
-            const cnt = dawCounts[d.id] || 0;
-            if (cnt === 0 && dawFilter !== d.id) return null;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                className={`win-chip compact ${dawFilter === d.id ? "selected" : ""}`}
-                onClick={() => setDawFilter(d.id)}
-              >
-                {d.name} ({cnt})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="templates-filter-right">
-          <label className="win-inline-check">
-            <input
-              type="checkbox"
-              checked={includeFactory}
-              onChange={(e) => onToggleIncludeFactory(e.target.checked)}
-            />
-            <span>{isVi ? "Gồm Factory" : "Include Factory"}</span>
-          </label>
           <div className="templates-search-wrap">
             <SearchIcon size={12} />
             <input
@@ -237,6 +213,31 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+
+          <label className="win-inline-check">
+            <input
+              type="checkbox"
+              checked={includeFactory}
+              onChange={(e) => onToggleIncludeFactory(e.target.checked)}
+            />
+            <span>Factory</span>
+          </label>
+
+          <button type="button" className="win-btn compact" onClick={handleBrowseFolder}>
+            <FolderIcon size={12} /> {isVi ? "+ Thư mục" : "+ Folder"}
+          </button>
+          <button type="button" className="win-btn compact" onClick={handleBrowseFile}>
+            <PlusIcon size={12} /> {isVi ? "+ File" : "+ File"}
+          </button>
+          <button
+            type="button"
+            className="win-btn compact subtle"
+            disabled={loading}
+            onClick={onRefresh}
+            title={isVi ? "Quét lại template" : "Rescan template folders"}
+          >
+            <RefreshIcon size={12} />
+          </button>
         </div>
       </div>
 
@@ -244,8 +245,8 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
         <div className="templates-custom-dirs">
           <span className="templates-custom-lbl">{isVi ? "Thư mục riêng:" : "Custom folders:"}</span>
           {customTemplateDirs.map((dir) => (
-            <span key={dir} className="win-pill templates-dir-pill" title={dir}>
-              <span>{dir}</span>
+            <span key={dir} className="templates-dir-item" title={dir}>
+              <span className="mono-path">{dir}</span>
               <button
                 type="button"
                 className="templates-pill-x"
@@ -260,157 +261,202 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
       )}
 
       {filtered.length === 0 ? (
-        <div className="win-card templates-empty-card">
-          <TemplateIcon size={28} />
-          <h3>
+        <div className="templates-empty-flat">
+          <TemplateIcon size={22} />
+          <span>
             {templates.length === 0
               ? isVi
-                ? "Chưa tìm thấy DAW Template nào"
-                : "No DAW Templates Found"
+                ? "Không tìm thấy template nào"
+                : "No templates found"
               : isVi
                 ? "Không có template khớp bộ lọc"
-                : "No Matching Templates"}
-          </h3>
+                : "No matching templates"}
+          </span>
+          <div className="ws-header-actions">
+            <button type="button" className="win-btn compact" onClick={handleBrowseFolder}>
+              <FolderIcon size={12} /> {isVi ? "Thêm thư mục" : "Add Folder"}
+            </button>
+            <button type="button" className="win-btn compact" onClick={handleBrowseFile}>
+              <PlusIcon size={12} /> {isVi ? "Thêm file" : "Add File"}
+            </button>
+          </div>
           {scannedDirs.length > 0 && (
-            <div className="templates-scanned-note">
-              {isVi ? "Đã quét:" : "Scanned:"} {scannedDirs.join(" • ")}
+            <div className="templates-scanned-note mono-path">
+              {scannedDirs.join(" • ")}
             </div>
           )}
         </div>
       ) : (
-        <div className="templates-grid">
-          {filtered.map((tpl) => {
-            const isDefault =
-              tpl.writable && normPath(defaultTemplates[tpl.daw_id]) === normPath(tpl.path);
-            const isExpanded = expandedId === tpl.id;
-            const inspected = inspectedMap[tpl.id];
-            const inspErr = inspectErrMap[tpl.id];
-            const isInspecting = inspectingId === tpl.id;
-            const readOnlyHint = isVi
-              ? "Định dạng chỉ đọc (.song) — hãy xuất .dawproject từ Studio One để dùng tạo Project mới"
-              : "Read-only format (.song) — export .dawproject from Studio One to use in Create Project";
-
-            return (
-              <div key={tpl.id} className={`win-card template-card ${isDefault ? "is-default" : ""}`}>
-                <div className="template-card-head">
-                  <div className="template-card-badges">
-                    <span className="win-pill daw-pill">{tpl.daw_label}</span>
-                    <span className={`win-pill source-pill src-${tpl.source}`}>
-                      {sourceBadgeLabel(tpl.source)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`win-icon-btn ${isDefault ? "star-active" : ""}`}
-                    disabled={!tpl.writable}
-                    onClick={() => {
-                      if (!tpl.writable) return;
-                      onSetDefaultForDaw(tpl.daw_id, isDefault ? null : tpl.path);
-                    }}
-                    title={
-                      !tpl.writable
-                        ? readOnlyHint
-                        : isDefault
-                          ? isVi
-                            ? "Bỏ mặc định cho DAW này"
-                            : "Unset default for this DAW"
-                          : isVi
-                            ? "Đặt làm Template mặc định khi tạo Project mới"
-                            : "Set as default template for this DAW"
-                    }
-                  >
-                    <StarIcon size={13} />
-                  </button>
-                </div>
-
-                <div className="template-card-title" title={tpl.name}>
-                  {tpl.name}
-                </div>
-                <div className="template-card-meta" title={tpl.path}>
-                  <span>{tpl.folder_hint}</span>
-                  <span>•</span>
-                  <span>{formatBytes(tpl.size_bytes)}</span>
-                </div>
-
-                {isExpanded && (
-                  <div className="template-inspect-box">
-                    {isInspecting && (
-                      <div className="template-inspect-loading">
-                        {isVi ? "Đang đọc cấu trúc template..." : "Inspecting template..."}
-                      </div>
-                    )}
-                    {inspErr && <div className="template-inspect-err">{inspErr}</div>}
-                    {inspected && (
-                      <div className="template-inspect-details">
-                        <div className="template-inspect-stats">
-                          <span>{inspected.bpm !== null ? `${Math.round(inspected.bpm)} BPM` : "Auto BPM"}</span>
-                          <span>•</span>
-                          <span>{inspected.time_sig}</span>
-                          <span>•</span>
-                          <span>
-                            {inspected.tracks.length} {isVi ? "track" : "tracks"}
-                          </span>
-                        </div>
-                        {inspected.tracks.length > 0 && (
-                          <div className="template-inspect-tracks">
-                            {inspected.tracks.slice(0, 8).map((tr: TrackItem, i: number) => (
-                              <span key={`${tr.name}-${i}`} className="win-pill">
-                                {tr.name}
-                              </span>
-                            ))}
-                            {inspected.tracks.length > 8 && (
-                              <span className="win-pill">+{inspected.tracks.length - 8}</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="template-card-actions">
-                  <button
-                    type="button"
-                    className="win-btn win-btn-accent compact"
-                    disabled={!tpl.writable}
-                    onClick={() => {
-                      if (tpl.writable) onUseTemplate(tpl);
-                    }}
-                    title={!tpl.writable ? readOnlyHint : undefined}
-                  >
-                    <PlayIcon size={11} />
-                    <span>{isVi ? "Dùng để tạo Project" : "Use in Create Project"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="win-btn compact"
-                    onClick={() => void handleInspect(tpl)}
-                    title={isVi ? "Xem track & BPM bên trong template" : "Inspect tracks & BPM inside template"}
-                  >
-                    <EyeIcon size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="win-btn compact"
-                    onClick={() => invoke("reveal_in_explorer", { path: tpl.path }).catch(() => {})}
-                    title={isVi ? "Mở thư mục chứa file" : "Reveal in Explorer"}
-                  >
-                    <FolderOpenIcon size={12} />
-                  </button>
-                  {tpl.source === "pinned" && (
-                    <button
-                      type="button"
-                      className="win-btn compact subtle"
-                      onClick={() => onRemovePinnedFile(tpl.path)}
-                      title={isVi ? "Bỏ ghim template" : "Remove pinned template"}
+        <div className="templates-split">
+          {/* Left 65%: Template Library Table */}
+          <div className="templates-list-pane">
+            <table className="ws-table">
+              <thead>
+                <tr>
+                  <th>{isVi ? "Tên Template" : "Name"}</th>
+                  <th>DAW</th>
+                  <th>{isVi ? "Nguồn" : "Source"}</th>
+                  <th className="num">{isVi ? "Kích thước" : "Size"}</th>
+                  <th className="num" style={{ width: 32 }} />
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((tpl) => {
+                  const isDefault =
+                    tpl.writable && normPath(defaultTemplates[tpl.daw_id]) === normPath(tpl.path);
+                  const isSelected = selectedTpl?.id === tpl.id;
+                  return (
+                    <tr
+                      key={tpl.id}
+                      className={`ws-table-row-click ${isSelected ? "selected" : ""}`}
+                      onClick={() => setSelectedId(tpl.id)}
+                      onDoubleClick={() => {
+                        if (tpl.writable) onUseTemplate(tpl);
+                      }}
                     >
-                      <TrashIcon size={12} />
-                    </button>
-                  )}
+                      <td className="ws-td-strong" title={tpl.path}>
+                        {tpl.name}
+                      </td>
+                      <td className="ws-td-muted">{tpl.daw_label}</td>
+                      <td className="ws-td-muted">{sourceBadgeLabel(tpl.source)}</td>
+                      <td className="num ws-td-muted">{formatBytes(tpl.size_bytes)}</td>
+                      <td className="num">
+                        {isDefault && <StarIcon size={12} className="tpl-default-star" />}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Right 35%: Template Inspector */}
+          {selectedTpl && (
+            <aside className="templates-inspector">
+              <div className="tpl-insp-header">
+                <div className="tpl-insp-title" title={selectedTpl.name}>
+                  {selectedTpl.name}
+                </div>
+                <button
+                  type="button"
+                  className={`win-icon-btn ${selectedIsDefault ? "star-active" : ""}`}
+                  disabled={!selectedTpl.writable}
+                  onClick={() => {
+                    if (!selectedTpl.writable) return;
+                    onSetDefaultForDaw(selectedTpl.daw_id, selectedIsDefault ? null : selectedTpl.path);
+                  }}
+                  title={
+                    !selectedTpl.writable
+                      ? readOnlyHint
+                      : selectedIsDefault
+                        ? isVi
+                          ? "Bỏ mặc định cho DAW này"
+                          : "Unset default for this DAW"
+                        : isVi
+                          ? "Đặt làm Template mặc định"
+                          : "Set as default template"
+                  }
+                >
+                  <StarIcon size={13} />
+                </button>
+              </div>
+
+              <div className="tpl-insp-kv">
+                <div className="tpl-insp-row">
+                  <span>DAW</span>
+                  <span>{selectedTpl.daw_label}</span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>{isVi ? "Nguồn" : "Source"}</span>
+                  <span>{sourceBadgeLabel(selectedTpl.source)}</span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>{isVi ? "Kích thước" : "Size"}</span>
+                  <span className="num">{formatBytes(selectedTpl.size_bytes)}</span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>{isVi ? "Đường dẫn" : "Path"}</span>
+                  <span className="mono-path tpl-insp-path" title={selectedTpl.path}>
+                    {selectedTpl.path}
+                  </span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>BPM</span>
+                  <span className="num">
+                    {selectedInspecting
+                      ? "..."
+                      : selectedInspected
+                        ? selectedInspected.bpm !== null
+                          ? Math.round(selectedInspected.bpm)
+                          : "Auto"
+                        : "—"}
+                  </span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>Time Sig</span>
+                  <span className="num">{selectedInspected ? selectedInspected.time_sig : "—"}</span>
+                </div>
+                <div className="tpl-insp-row">
+                  <span>Tracks</span>
+                  <span className="num">{selectedInspected ? selectedInspected.tracks.length : "—"}</span>
                 </div>
               </div>
-            );
-          })}
+
+              {selectedInspectErr && <div className="template-inspect-err">{selectedInspectErr}</div>}
+
+              {selectedInspected && selectedInspected.tracks.length > 0 && (
+                <div className="tpl-insp-tracks-block">
+                  <div className="ws-section-label">{isVi ? "TRACKS TRONG TEMPLATE" : "TEMPLATE TRACKS"}</div>
+                  <div className="tpl-insp-track-list">
+                    {selectedInspected.tracks.slice(0, 18).map((tr: TrackItem, i: number) => (
+                      <div key={`${tr.name}-${i}`} className="tpl-insp-track-item">
+                        <span>{tr.name}</span>
+                        <span className="ws-td-muted">{tr.bus || "—"}</span>
+                      </div>
+                    ))}
+                    {selectedInspected.tracks.length > 18 && (
+                      <div className="ws-td-muted" style={{ fontSize: 11.5, paddingTop: 4 }}>
+                        +{selectedInspected.tracks.length - 18} more
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="tpl-insp-actions">
+                <button
+                  type="button"
+                  className="win-btn win-btn-accent"
+                  disabled={!selectedTpl.writable}
+                  onClick={() => {
+                    if (selectedTpl.writable) onUseTemplate(selectedTpl);
+                  }}
+                  title={!selectedTpl.writable ? readOnlyHint : undefined}
+                >
+                  <PlayIcon size={11} />
+                  <span>{isVi ? "Dùng Template" : "Use Template"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="win-btn"
+                  onClick={() => invoke("reveal_in_explorer", { path: selectedTpl.path }).catch(() => {})}
+                  title={isVi ? "Mở thư mục chứa file" : "Reveal in Explorer"}
+                >
+                  <FolderOpenIcon size={12} />
+                </button>
+                {selectedTpl.source === "pinned" && (
+                  <button
+                    type="button"
+                    className="win-btn subtle"
+                    onClick={() => onRemovePinnedFile(selectedTpl.path)}
+                    title={isVi ? "Bỏ ghim template" : "Remove pinned template"}
+                  >
+                    <TrashIcon size={12} />
+                  </button>
+                )}
+              </div>
+            </aside>
+          )}
         </div>
       )}
     </div>

@@ -7,18 +7,35 @@ import { BackIcon, WinCloseIcon, WinMaxIcon, WinMinIcon } from "./Icons";
 interface TitleBarProps {
   canGoBack: boolean;
   onBack: () => void;
-  breadcrumb?: string;
   lang?: LanguageCode;
 }
 
-export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack, breadcrumb, lang = "en-US" }) => {
+export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack, lang = "en-US" }) => {
   const [maximized, setMaximized] = useState(false);
   const appWindow = getCurrentWindow();
   const t = createT(lang);
 
   useEffect(() => {
-    appWindow.isMaximized().then(setMaximized).catch(() => {});
-  }, []);
+    let active = true;
+    const syncMaximized = () => {
+      appWindow.isMaximized().then((m) => {
+        if (active) setMaximized(m);
+      }).catch(() => {});
+    };
+    syncMaximized();
+    let unlisten: (() => void) | undefined;
+    appWindow.onResized(syncMaximized).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [appWindow]);
 
   const handleMaximize = async () => {
     await appWindow.toggleMaximize();
@@ -38,23 +55,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack, breadcrum
             <BackIcon size={13} />
           </button>
         )}
-        <div className="win-brand-bars" data-tauri-drag-region>
-          <span style={{ background: "#E87A24" }} />
-          <span style={{ background: "#2E9E6B" }} />
-          <span style={{ background: "#3B82F6" }} />
-          <span style={{ background: "#8B5CF6" }} />
+        <div className="win-brand-mark" data-tauri-drag-region aria-hidden="true">
+          <span />
+          <span />
+          <span />
         </div>
         <span className="win-title-text" data-tauri-drag-region>
           Porgan
         </span>
-        <span className="win-version-pill" data-tauri-drag-region>
-          v2.2
-        </span>
-        {breadcrumb && (
-          <span className="win-breadcrumb" data-tauri-drag-region title={breadcrumb}>
-            {breadcrumb}
-          </span>
-        )}
       </div>
 
       <div className="win-caption-group">

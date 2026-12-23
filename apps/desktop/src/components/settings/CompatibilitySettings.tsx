@@ -15,14 +15,14 @@ const CapCell: React.FC<{ status: CapabilityStatus }> = ({ status }) => {
   }
   if (status === "partial") {
     return (
-      <span className="st-cap-pill partial" title="Partial support">
+      <span className="st-cap-text partial" title="Partial support">
         Partial
       </span>
     );
   }
   if (status === "read_only") {
     return (
-      <span className="st-cap-pill read_only" title="Read-only inspection">
+      <span className="st-cap-text read_only" title="Read-only inspection">
         Read
       </span>
     );
@@ -70,6 +70,13 @@ export const CompatibilitySettings: React.FC<CompatibilitySettingsProps> = ({ la
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="st-compat-legend">
+        <span><strong className="st-cap-check">✓</strong> {isVi ? "Hỗ trợ đầy đủ" : "Full"}</span>
+        <span><strong className="st-cap-text partial">Partial</strong> {isVi ? "Hỗ trợ một phần" : "Partial"}</span>
+        <span><strong className="st-cap-text read_only">Read</strong> {isVi ? "Chỉ đọc" : "Read-only"}</span>
+        <span><strong className="st-cap-dash">—</strong> {isVi ? "Không hỗ trợ" : "Unsupported"}</span>
       </div>
 
       <div className="st-notes-list">

@@ -133,6 +133,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
     skipUAC: false,
     language: "en-US",
     theme: "dark",
+    density: "compact",
     transparency: 0,
   },
   notifications: {

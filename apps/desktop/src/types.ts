@@ -41,6 +41,7 @@ export type LanguageCode =
   | "fa-IR";
 
 export type ThemeMode = "dark" | "light" | "system";
+export type DensityMode = "compact" | "comfortable";
 export type ProxyMode = "none" | "system" | "custom";
 export type ProxyProtocol = "http" | "socks4" | "socks5";
 export type UpdateFrequency = "auto" | "notify" | "manual";
@@ -76,6 +77,7 @@ export interface SystemSettings {
     skipUAC: boolean;
     language: LanguageCode;
     theme: ThemeMode;
+    density: DensityMode;
     transparency: number;
   };
   notifications: {

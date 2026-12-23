@@ -33,14 +33,14 @@ const SECTION_LABELS = [
 ];
 
 const SECTION_COLORS: Record<string, string> = {
-  INTRO: "#64748B",
-  VERSE: "#38BDF8",
-  PRE: "#A78BFA",
-  CHORUS: "#F97316",
-  POST: "#FBBF24",
-  BRIDGE: "#EC4899",
-  "FINAL CHORUS": "#EF4444",
-  OUTRO: "#6366F1",
+  INTRO: "#6b8fa3",
+  VERSE: "#6b9e7e",
+  PRE: "#9e8a5c",
+  CHORUS: "#a86e74",
+  POST: "#8a79a8",
+  BRIDGE: "#5e9994",
+  "FINAL CHORUS": "#b08060",
+  OUTRO: "#7c8797",
 };
 
 interface GainStageViewProps {
@@ -109,50 +109,66 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 
   if (!analysis) {
     return (
-      <div className="empty-state">
-        <div className="win-card hero-drop-card">
-          <div className="hero-icon-badge">
-            <MeterIcon size={26} />
-          </div>
-          <h1 className="hero-title">Auto Gain-Staging &amp; Song Structure</h1>
-          <div className="hero-actions">
+      <div className="ws-empty-screen">
+        <div className="ws-empty-header">
+          <span className="ws-section-label">{isVi ? "NGUỒN GAIN-STAGING" : "GAIN-STAGING SOURCE"}</span>
+          <div className="ws-header-actions">
             <button
               type="button"
-              className="win-btn accent lg"
+              className="win-btn accent"
               disabled={isBusy}
               onClick={onBrowseProject}
             >
-              <MeterIcon size={15} />
+              <MeterIcon size={14} />
               <span>{isVi ? "Chọn Project..." : "Choose Project..."}</span>
             </button>
           </div>
         </div>
 
+        <button
+          type="button"
+          className="ws-dropzone"
+          disabled={isBusy}
+          onClick={onBrowseProject}
+        >
+          <MeterIcon size={18} />
+          <span>
+            {isVi ? "Kéo thả file Project DAW hoặc bấm để chọn" : "Drop DAW project file or click to browse"}
+          </span>
+        </button>
+
         {supportedRecent.length > 0 && (
-          <div>
-            <div className="section-heading">
-              {isVi ? "Mở nhanh Project gần đây" : "Quick Open Recent Project"}
+          <div className="ws-recent-block">
+            <div className="ws-section-label">
+              {isVi ? "PROJECT GẦN ĐÂY" : "RECENT PROJECTS"}
             </div>
-            <div className="recent-grid">
-              {supportedRecent.slice(0, 4).map((r) => {
-                const targetPath = r.output_path || r.path;
-                return (
-                  <button
-                    key={targetPath}
-                    type="button"
-                    className="win-card recent-card"
-                    disabled={isBusy}
-                    onClick={() => onLoadProject(targetPath)}
-                    title={targetPath}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div className="recent-title">{r.title}</div>
-                      <div className="recent-sub">{r.subtitle}</div>
-                    </div>
-                    <span className="win-pill">{r.timestamp}</span>
-                  </button>
-                );
-              })}
+            <div className="ws-table-wrap">
+              <table className="ws-table">
+                <thead>
+                  <tr>
+                    <th>{isVi ? "Project" : "Project Name"}</th>
+                    <th>DAW</th>
+                    <th className="num">{isVi ? "Cập nhật" : "Last Opened"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {supportedRecent.slice(0, 6).map((r) => {
+                    const targetPath = r.output_path || r.path;
+                    return (
+                      <tr
+                        key={targetPath}
+                        className="ws-table-row-click"
+                        onClick={() => !isBusy && onLoadProject(targetPath)}
+                        title={targetPath}
+                      >
+                        <td className="ws-td-strong">{r.title}</td>
+                        <td className="ws-td-muted">{r.subtitle}</td>
+                        <td className="num ws-td-muted">{r.timestamp}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -223,17 +239,21 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   return (
     <div className="gs-workspace">
       {/* Header Bar (Unified with Organize & Multitrack) */}
-      <div className="win-card stage-import-bar">
+      <div className="stage-import-bar">
         <div className="preview-header-main">
           <div className="preview-title-block">
             <div className="preview-title-row">
               <h2 className="preview-title" title={analysis.path}>
                 {analysis.project_name}
               </h2>
-              <span className="win-pill accent">{analysis.daw}</span>
-              <span className="win-pill success">{analysis.bpm} BPM</span>
-              <span className="win-pill">{analysis.time_sig}</span>
-              <span className="win-pill">
+              <span className="ws-meta-sep">•</span>
+              <span className="ws-meta-item">{analysis.daw}</span>
+              <span className="ws-meta-sep">•</span>
+              <span className="ws-meta-item num">{analysis.bpm} BPM</span>
+              <span className="ws-meta-sep">•</span>
+              <span className="ws-meta-item num">{analysis.time_sig}</span>
+              <span className="ws-meta-sep">•</span>
+              <span className="ws-meta-item num">
                 {isVi
                   ? `${analysis.tracks.length} track • ${splitTracksCount} chia đoạn (${totalClipsCount} clip)`
                   : `${analysis.tracks.length} tracks • ${splitTracksCount} split (${totalClipsCount} clips)`}

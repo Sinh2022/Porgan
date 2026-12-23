@@ -212,17 +212,25 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
     >
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Phiên bản & Lưu trữ" : "Runtime & Storage"}</h3>
-        <div className="st-info-card">
-          <div className="st-info-card-title">Porgan Desktop &amp; Engine</div>
-          <p className="st-info-card-body">
-            App: <strong>v{diag?.app_version || "2.2.0"}</strong> • Engine:{" "}
-            <strong>v{engineVersion || "2.2.0"}</strong> ({diag?.engine_available ? "OK" : "Missing"})
-          </p>
-          <p className="st-info-card-body" style={{ marginTop: 4, wordBreak: "break-all" }}>
-            {diag?.settings_path || "settings.json"}
-          </p>
-          {saveError && <div className="st-inline-err">{saveError}</div>}
+        <div className="st-kv-table">
+          <div className="st-kv-row">
+            <span>App</span>
+            <span className="mono-path num">v{diag?.app_version || "2.2.0"}</span>
+          </div>
+          <div className="st-kv-row">
+            <span>Engine</span>
+            <span className="mono-path num">
+              v{engineVersion || "2.2.0"} ({diag?.engine_available ? "OK" : "Missing"})
+            </span>
+          </div>
+          <div className="st-kv-row">
+            <span>Settings</span>
+            <span className="mono-path" title={diag?.settings_path || "settings.json"}>
+              {diag?.settings_path || "settings.json"}
+            </span>
+          </div>
         </div>
+        {saveError && <div className="st-inline-err">{saveError}</div>}
       </section>
 
       <section className="st-group">

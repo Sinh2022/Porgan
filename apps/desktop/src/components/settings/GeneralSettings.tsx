@@ -1,7 +1,7 @@
 import React from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SUPPORTED_LANGUAGES } from "../../i18n/locales";
-import { AppSettings, LanguageCode, SystemSettings, ThemeMode } from "../../types";
+import { AppSettings, DensityMode, LanguageCode, SystemSettings, ThemeMode } from "../../types";
 import { SettingRow, ToggleSettingRow } from "./SettingRow";
 
 interface GeneralSettingsProps {
@@ -103,6 +103,33 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
                       : th === "light"
                       ? isVi ? "Sáng" : "Light"
                       : isVi ? "Hệ thống" : "System"}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            id="density"
+            label={isVi ? "Mật độ giao diện" : "Interface Density"}
+            highlighted={highlightedId === "density"}
+          >
+            <div className="io-radio-pills">
+              {(["compact", "comfortable"] as DensityMode[]).map((d) => (
+                <label
+                  key={d}
+                  className={`io-radio-pill ${(sys.general.density || "compact") === d ? "active" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="st-density"
+                    checked={(sys.general.density || "compact") === d}
+                    onChange={() => updateGen({ density: d })}
+                  />
+                  <span>
+                    {d === "compact"
+                      ? isVi ? "Gọn (Compact)" : "Compact"
+                      : isVi ? "Thoáng (Comfortable)" : "Comfortable"}
                   </span>
                 </label>
               ))}
