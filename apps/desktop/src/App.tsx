@@ -2013,9 +2013,16 @@ export const App: React.FC = () => {
           )}
 
           {activeView === "recent" && (
-            <div className="settings-view">
+            <div className="recent-view">
               <div className="bus-toolbar">
-                <h2 className="preview-title">{t("recent.title")}</h2>
+                <div>
+                  <h2 className="preview-title">{t("recent.title")}</h2>
+                  <p className="view-subtitle-inline">
+                    {isVi
+                      ? "Mở nhanh các project DAW và multitrack bạn vừa xử lý."
+                      : "Quickly reopen recently organized DAW projects and multitrack sessions."}
+                  </p>
+                </div>
                 <div className="bus-toolbar-right">
                   {settings.recent.length > 0 && (
                     <input
@@ -2039,9 +2046,15 @@ export const App: React.FC = () => {
                 </div>
               </div>
               {settings.recent.length === 0 ? (
-                <div className="win-card settings-card">
-                  <span style={{ color: "var(--win-text-muted)" }}>{t("recent.empty")}</span>
-                  <div className="hero-actions" style={{ justifyContent: "flex-start" }}>
+                <div className="win-card recent-empty-card">
+                  <FolderIcon size={28} />
+                  <h3>{t("recent.empty")}</h3>
+                  <p>
+                    {isVi
+                      ? "Chọn một project DAW có sẵn hoặc thư mục chứa file WAV multitrack để bắt đầu."
+                      : "Choose an existing DAW project or a folder of multitrack WAV stems to get started."}
+                  </p>
+                  <div className="recent-empty-actions">
                     <button className="win-btn accent" onClick={browseProjectFile}>
                       <FolderIcon size={14} /> {t("hero.chooseProject")}
                     </button>
