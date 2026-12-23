@@ -112,8 +112,11 @@ def _biquad_energy_100ms(
     """
     if not wav_path or not os.path.isfile(wav_path):
         return None
+    from engine.dsp.audio_convert import ensure_readable_wav
+
+    target_path = ensure_readable_wav(wav_path) or wav_path
     try:
-        with open(wav_path, "rb") as f:
+        with open(target_path, "rb") as f:
             parsed = _parse_wav_header(f)
             if parsed is None:
                 return None
@@ -566,8 +569,11 @@ def snap_cut_to_zero_crossing(wav_path: str, target_wav_sec: float, search_ms: f
     """
     if not wav_path or not os.path.isfile(wav_path):
         return target_wav_sec
+    from engine.dsp.audio_convert import ensure_readable_wav
+
+    target_path = ensure_readable_wav(wav_path) or wav_path
     try:
-        with open(wav_path, "rb") as f:
+        with open(target_path, "rb") as f:
             parsed = _parse_wav_header(f)
             if parsed is None:
                 return target_wav_sec

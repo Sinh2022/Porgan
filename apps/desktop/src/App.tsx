@@ -56,6 +56,24 @@ const DAW_FILTERS = [
   },
 ];
 
+const AUDIO_EXTENSIONS = [
+  "wav",
+  "aif",
+  "aiff",
+  "aifc",
+  "flac",
+  "mp3",
+  "m4a",
+  "aac",
+  "ogg",
+  "opus",
+  "wma",
+  "caf",
+  "w64",
+];
+
+const AUDIO_EXT_RE = /\.(wav|aif|aiff|aifc|flac|mp3|m4a|aac|ogg|opus|wma|caf|w64)$/i;
+
 function playFeedbackTone(kind: "ok" | "error") {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -670,20 +688,23 @@ export const App: React.FC = () => {
         const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";
         setStatusText(
           isVi
-            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
-            : `Created ${res.outputs.length} project(s) (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
+            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} file • ${res.bpm} BPM) -> ${res.out_dir}`
+            : `Created ${res.outputs.length} project(s) (${res.wav_count} files • ${res.bpm} BPM) -> ${res.out_dir}`
         );
         setLastRunSummary({
           title: isVi
-            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM)`
-            : `Created ${res.outputs.length} project(s) (${res.wav_count} WAV • ${res.bpm} BPM)`,
+            ? `Đã tạo ${res.outputs.length} Project (${res.wav_count} file • ${res.bpm} BPM)`
+            : `Created ${res.outputs.length} project(s) (${res.wav_count} files • ${res.bpm} BPM)`,
           subtitle: res.out_dir,
           files: res.outputs.map((o) => ({ daw: o.daw, path: o.output_path })),
         });
-        pushLog(`[OK] ${res.wav_count} WAV @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
+        pushLog(`[OK] ${res.wav_count} Audio @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
+        if (res.converted_count && res.converted_count > 0) {
+          pushLog(`Converted ${res.converted_count} non-WAV audio file(s) to WAV in Audio/`, "info");
+        }
         if (res.copy_verified) {
           const mb = (res.copy_verified.bytes / (1024 * 1024)).toFixed(1);
-          pushLog(`Copied & verified ${res.copy_verified.files} WAV(s) (${mb} MB) into Audio/`, "info");
+          pushLog(`Copied & verified ${res.copy_verified.files} audio file(s) (${mb} MB) into Audio/`, "info");
         }
         if (res.markers && res.markers.length > 0) {
           pushLog(`Markers: ${res.markers.length}`, "info");
@@ -1049,7 +1070,7 @@ export const App: React.FC = () => {
   const handleIncomingPaths = useCallback(
     (paths: string[], fromDrop: boolean) => {
       if (!paths.length || isBusyRef.current) return;
-      const allWavOrDir = paths.every((p) => !/\.[a-z0-9]+$/i.test(p) || /\.wav$/i.test(p));
+      const allWavOrDir = paths.every((p) => !/\.[a-z0-9]+$/i.test(p) || AUDIO_EXT_RE.test(p));
       if (!allWavOrDir && sceneStateRef.current.activeView === "existing" && organizeMode === "gainstage") {
         loadGainStageProject(paths[0]);
         return;
@@ -1178,7 +1199,7 @@ export const App: React.FC = () => {
   const browseMultitrackWavs = async () => {
     const sel = await openDialog({
       multiple: true,
-      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+      filters: [{ name: "Audio Files", extensions: AUDIO_EXTENSIONS }],
     });
     if (Array.isArray(sel) && sel.length > 0) {
       loadMultitrack(sel, false);
@@ -1311,7 +1332,7 @@ export const App: React.FC = () => {
     if (isBusy || !inspectedMt) return;
     const sel = await openDialog({
       multiple: true,
-      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+      filters: [{ name: "Audio Files", extensions: AUDIO_EXTENSIONS }],
     });
     if (!Array.isArray(sel) || sel.length === 0) return;
     const seen = new Set(inspectedMt.wav_paths.map((p) => p.toLowerCase()));
@@ -1623,7 +1644,6 @@ export const App: React.FC = () => {
                   <LayersIcon size={26} />
                 </div>
                 <h1 className="hero-title">{t("hero.existingTitle")}</h1>
-                <p className="hero-desc">{t("hero.existingDesc")}</p>
                 <div className="hero-actions">
                   <button className="win-btn accent lg" onClick={browseProjectFile}>
                     <FolderIcon size={15} /> {t("hero.chooseProject")}
@@ -1631,10 +1651,6 @@ export const App: React.FC = () => {
                   <button className="win-btn lg" onClick={browseMultitrackFolder}>
                     <MusicNoteIcon size={15} /> {t("hero.chooseFolder")}
                   </button>
-                </div>
-                <div className="hero-formats">
-                  Nuendo (.npr) • Cubase (.cpr) • FL Studio (.flp) • Studio One (.dawproject) •
-                  Ableton (.als) • REAPER (.rpp) • Waveform (.tracktionedit) • Ardour (.ardour)
                 </div>
                 <button
                   type="button"
@@ -1740,7 +1756,6 @@ export const App: React.FC = () => {
                   <MusicNoteIcon size={26} />
                 </div>
                 <h1 className="hero-title">{t("hero.multitrackTitle")}</h1>
-                <p className="hero-desc">{t("hero.multitrackDesc")}</p>
                 <div className="hero-actions">
                   <button className="win-btn accent lg" onClick={browseMultitrackFolder}>
                     <FolderIcon size={15} /> {t("hero.chooseFolder")}
@@ -1748,9 +1763,6 @@ export const App: React.FC = () => {
                   <button className="win-btn lg" onClick={browseMultitrackWavs}>
                     {t("hero.chooseFiles")}
                   </button>
-                </div>
-                <div className="hero-formats">
-                  {effectiveLang === "vi-VN" ? "Thư mục lưu mặc định:" : "Default output folder:"} {settings.mtOutDir || defaultOutDir}
                 </div>
                 <button
                   type="button"
@@ -1771,7 +1783,7 @@ export const App: React.FC = () => {
               lang={effectiveLang}
               title={mtProjectName || inspectedMt.default_project_name}
               subtitle={`${effectiveLang === "vi-VN" ? "Nguồn" : "Source"}: ${inspectedMt.source_dir}`}
-              dawBadge={`${inspectedMt.wav_count} WAV`}
+              dawBadge={`${inspectedMt.wav_count} Audio`}
               bpm={effectiveMtBpm}
               analysisLoading={analysisLoading}
               bpmConfidence={bpmConfidence}
@@ -1796,8 +1808,8 @@ export const App: React.FC = () => {
               runDisabledReason={runDisabledReason}
               primaryRunLabel={
                 isVi
-                  ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
-                  : `Create ${settings.mtTargetDaws.length} Project(s) (${selectedMtWavPaths.length} WAV)`
+                  ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} file)`
+                  : `Create ${settings.mtTargetDaws.length} Project(s) (${selectedMtWavPaths.length} files)`
               }
               lastOutputPath={lastOutputPath}
               onOpenOutputFolder={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath }).catch(() => {})}
@@ -2017,11 +2029,6 @@ export const App: React.FC = () => {
               <div className="bus-toolbar">
                 <div>
                   <h2 className="preview-title">{t("recent.title")}</h2>
-                  <p className="view-subtitle-inline">
-                    {isVi
-                      ? "Mở nhanh các project DAW và multitrack bạn vừa xử lý."
-                      : "Quickly reopen recently organized DAW projects and multitrack sessions."}
-                  </p>
                 </div>
                 <div className="bus-toolbar-right">
                   {settings.recent.length > 0 && (
@@ -2049,11 +2056,6 @@ export const App: React.FC = () => {
                 <div className="win-card recent-empty-card">
                   <FolderIcon size={28} />
                   <h3>{t("recent.empty")}</h3>
-                  <p>
-                    {isVi
-                      ? "Chọn một project DAW có sẵn hoặc thư mục chứa file WAV multitrack để bắt đầu."
-                      : "Choose an existing DAW project or a folder of multitrack WAV stems to get started."}
-                  </p>
                   <div className="recent-empty-actions">
                     <button className="win-btn accent" onClick={browseProjectFile}>
                       <FolderIcon size={14} /> {t("hero.chooseProject")}

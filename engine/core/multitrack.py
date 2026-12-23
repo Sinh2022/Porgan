@@ -12,6 +12,12 @@ import zipfile
 from typing import Optional
 
 from engine.core.classifier import classify_track
+from engine.dsp.audio_convert import (
+    convert_audio_to_wav,
+    is_supported_audio_file,
+    needs_wav_conversion,
+    read_audio_metadata,
+)
 from engine.dsp.silence import SilenceConfig, read_wav_metadata
 from engine.dsp.structure import detect_song_structure
 from engine.dsp.tempo import detect_bpm_from_wavs
@@ -76,11 +82,11 @@ def resolve_multitrack_output_dir(
 
 def collect_multitrack_wavs(inputs: list[str]) -> tuple[list[dict], str, str]:
     """
-    Collect WAV stems from any mix of folders and/or WAV files, deduplicated in sorted order.
-    Returns (wav_infos, default_out_dir, default_project_name).
+    Collect supported audio stems (WAV, AIFF, FLAC, MP3, etc.) from any mix of folders and/or files.
+    Returns (audio_infos, default_out_dir, default_project_name).
     """
     if not inputs:
-        raise ValueError("Chưa chọn thư mục hoặc file WAV multitrack.")
+        raise ValueError("Chưa chọn thư mục hoặc file audio multitrack.")
 
     seen_norm: set[str] = set()
     wav_files: list[str] = []
@@ -100,18 +106,27 @@ def collect_multitrack_wavs(inputs: list[str]) -> tuple[list[dict], str, str]:
         if os.path.isdir(p):
             if first_dir_hint is None:
                 first_dir_hint = p
-            found = sorted(glob.glob(os.path.join(p, "*.wav")))
+            found = sorted(
+                os.path.join(p, fn)
+                for fn in os.listdir(p)
+                if is_supported_audio_file(os.path.join(p, fn))
+            )
             if not found and os.path.isdir(os.path.join(p, "Audio")):
-                found = sorted(glob.glob(os.path.join(p, "Audio", "*.wav")))
+                aud_dir = os.path.join(p, "Audio")
+                found = sorted(
+                    os.path.join(aud_dir, fn)
+                    for fn in os.listdir(aud_dir)
+                    if is_supported_audio_file(os.path.join(aud_dir, fn))
+                )
             for wp in found:
                 _add_wav(wp)
-        elif os.path.isfile(p) and p.lower().endswith(".wav"):
+        elif is_supported_audio_file(p):
             if first_dir_hint is None:
                 first_dir_hint = os.path.dirname(p)
             _add_wav(p)
 
     if not wav_files:
-        raise ValueError("Không tìm thấy file .wav nào hợp lệ trong lựa chọn.")
+        raise ValueError("Không tìm thấy file audio hợp lệ nào trong lựa chọn (WAV, AIFF, FLAC, MP3, M4A, OGG...).")
 
     wav_files.sort(key=lambda s: os.path.basename(s).lower())
     base_dir = first_dir_hint or os.path.dirname(wav_files[0])
@@ -121,17 +136,26 @@ def collect_multitrack_wavs(inputs: list[str]) -> tuple[list[dict], str, str]:
     used_stems: dict[str, int] = {}
     infos: list[dict] = []
     for wp in wav_files:
-        meta = read_wav_metadata(wp)
+        meta = read_audio_metadata(wp)
         if meta is None:
             continue
         raw_stem = os.path.splitext(os.path.basename(wp))[0].strip() or "Track"
         cnt = used_stems.get(raw_stem, 0) + 1
         used_stems[raw_stem] = cnt
         stem = raw_stem if cnt == 1 else f"{raw_stem} ({cnt})"
-        infos.append({"path": wp, "filename": os.path.basename(wp), "stem": stem, **meta})
+        infos.append(
+            {
+                "path": wp,
+                "filename": os.path.basename(wp),
+                "stem": stem,
+                "needs_conversion": needs_wav_conversion(wp),
+                "source_ext": os.path.splitext(wp)[1].lower(),
+                **meta,
+            }
+        )
 
     if not infos:
-        raise ValueError("Không đọc được header WAV nào hợp lệ (chỉ hỗ trợ PCM 16/24/32-bit và Float 32/64-bit).")
+        raise ValueError("Không đọc được file audio nào hợp lệ (WAV PCM/Float, AIFF/AIFC, hoặc định dạng qua ffmpeg).")
 
     return infos, default_out_dir, default_proj_name
 
@@ -1399,9 +1423,11 @@ def create_projects_from_multitrack(
     )
     os.makedirs(final_out_dir, exist_ok=True)
 
+    any_convert = any(bool(info.get("needs_conversion")) or needs_wav_conversion(info["path"]) for info in wav_infos)
     audio_dst_dir: Optional[str] = None
     copy_verified: Optional[dict] = None
-    if copy_audio:
+    converted_count = 0
+    if copy_audio or any_convert:
         audio_dst_dir = os.path.join(final_out_dir, "Audio")
         os.makedirs(audio_dst_dir, exist_ok=True)
         used_dst_names: set[str] = set()
@@ -1409,21 +1435,45 @@ def create_projects_from_multitrack(
         copied_bytes = 0
         for info in wav_infos:
             src = os.path.abspath(info["path"])
-            src_bytes = os.path.getsize(src)
-            dst_name = info["filename"]
-            if dst_name.lower() in used_dst_names:
-                dst_name = f"{sanitize_project_name(info['stem'])}.wav"
-            used_dst_names.add(dst_name.lower())
-            dst = os.path.abspath(os.path.join(audio_dst_dir, dst_name))
-            if os.path.normcase(src) != os.path.normcase(dst):
-                shutil.copy2(src, dst)
-            if not os.path.isfile(dst) or os.path.getsize(dst) != src_bytes:
-                raise RuntimeError(f"Audio copy verification failed for '{dst_name}'.")
-            copied_count += 1
-            copied_bytes += src_bytes
-            info["path"] = dst
-            info["filename"] = dst_name
-        copy_verified = {"files": copied_count, "bytes": copied_bytes}
+            needs_conv = bool(info.get("needs_conversion")) or needs_wav_conversion(src)
+            if needs_conv:
+                base_stem = sanitize_project_name(info["stem"])
+                dst_name = f"{base_stem}.wav"
+                idx_dup = 2
+                while dst_name.lower() in used_dst_names:
+                    dst_name = f"{base_stem}_{idx_dup}.wav"
+                    idx_dup += 1
+                used_dst_names.add(dst_name.lower())
+                dst = os.path.abspath(os.path.join(audio_dst_dir, dst_name))
+                convert_audio_to_wav(src, dst)
+                meta = read_wav_metadata(dst)
+                if meta is None:
+                    raise RuntimeError(f"Converted WAV header unreadable for '{dst_name}'.")
+                info.update(meta)
+                info["path"] = dst
+                info["filename"] = dst_name
+                info["needs_conversion"] = False
+                converted_count += 1
+                if copy_audio:
+                    copied_count += 1
+                    copied_bytes += os.path.getsize(dst)
+            elif copy_audio:
+                src_bytes = os.path.getsize(src)
+                dst_name = info["filename"]
+                if dst_name.lower() in used_dst_names:
+                    dst_name = f"{sanitize_project_name(info['stem'])}.wav"
+                used_dst_names.add(dst_name.lower())
+                dst = os.path.abspath(os.path.join(audio_dst_dir, dst_name))
+                if os.path.normcase(src) != os.path.normcase(dst):
+                    shutil.copy2(src, dst)
+                if not os.path.isfile(dst) or os.path.getsize(dst) != src_bytes:
+                    raise RuntimeError(f"Audio copy verification failed for '{dst_name}'.")
+                copied_count += 1
+                copied_bytes += src_bytes
+                info["path"] = dst
+                info["filename"] = dst_name
+        if copy_audio:
+            copy_verified = {"files": copied_count, "bytes": copied_bytes}
 
     wav_paths = [w["path"] for w in wav_infos]
     if bpm_override is not None and 20.0 <= bpm_override <= 300.0:
@@ -1536,6 +1586,7 @@ def create_projects_from_multitrack(
         "bpm": bpm,
         "bpm_source": bpm_source,
         "wav_count": len(wav_infos),
+        "converted_count": converted_count,
         "out_dir": final_out_dir,
         "project_name": final_proj_name,
         "audio_copied": copy_audio,

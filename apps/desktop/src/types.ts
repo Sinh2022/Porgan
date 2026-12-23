@@ -366,6 +366,7 @@ export interface CreateResult {
   bpm: number;
   bpm_source: string;
   wav_count: number;
+  converted_count?: number;
   out_dir: string;
   project_name: string;
   audio_copied: boolean;

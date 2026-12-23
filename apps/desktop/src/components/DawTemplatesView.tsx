@@ -171,13 +171,8 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
       <div className="bus-toolbar">
         <div>
           <h2 className="preview-title">
-            {isVi ? "DAW Templates gốc" : "Native DAW Templates"}
+            {isVi ? "DAW Templates" : "DAW Templates"}
           </h2>
-          <p className="view-subtitle-inline">
-            {isVi
-              ? "Tự động quét template bạn đã tạo sẵn trong DAW (giữ nguyên routing, Control Room & VST/FX)."
-              : "Discovered from your DAW template folders on disk — preserves routing, Control Room & VST/FX chains."}
-          </p>
         </div>
         <div className="bus-toolbar-right">
           <button type="button" className="win-btn compact" onClick={handleBrowseFolder}>
@@ -270,17 +265,12 @@ export const DawTemplatesView: React.FC<DawTemplatesViewProps> = ({
           <h3>
             {templates.length === 0
               ? isVi
-                ? "Chưa tìm thấy DAW Template nào trên máy"
-                : "No DAW Templates Found Yet"
+                ? "Chưa tìm thấy DAW Template nào"
+                : "No DAW Templates Found"
               : isVi
                 ? "Không có template khớp bộ lọc"
                 : "No Matching Templates"}
           </h3>
-          <p>
-            {isVi
-              ? "Hãy lưu template trong Nuendo / Cubase / FL Studio / REAPER / Ableton, hoặc bấm + Thêm thư mục / + Thêm file ở trên để trỏ tới file template của bạn."
-              : "Save your routing & plugin templates inside Nuendo, Cubase, FL Studio, REAPER, or Ableton, or click + Add Folder / + Add File above to link any template."}
-          </p>
           {scannedDirs.length > 0 && (
             <div className="templates-scanned-note">
               {isVi ? "Đã quét:" : "Scanned:"} {scannedDirs.join(" • ")}

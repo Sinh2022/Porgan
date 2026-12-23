@@ -82,8 +82,11 @@ def _modal_duration(entries: list[tuple[str, float]]) -> Optional[float]:
 
 
 def _sample_active_frames(path: str, target_sr: int = 5512, n_wins: int = 20) -> tuple[list[list[float]], float]:
+    from engine.dsp.audio_convert import ensure_readable_wav
+
+    target_path = ensure_readable_wav(path) or path
     try:
-        with open(path, "rb") as f:
+        with open(target_path, "rb") as f:
             parsed = _parse_wav_header(f)
             if not parsed:
                 return [], 0.0

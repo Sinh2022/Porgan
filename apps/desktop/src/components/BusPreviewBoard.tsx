@@ -593,7 +593,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 </>
               ) : (
                 <span className={`win-pill ${selectedCount === 0 ? "warn" : "accent"}`}>
-                  {selectedCount}/{tracks.length} WAV
+                  {selectedCount}/{tracks.length} Audio
                 </span>
               )}
 
@@ -677,9 +677,9 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 className="win-btn compact"
                 disabled={isBusy}
                 onClick={onAddWavs}
-                title={isVi ? "Thêm file WAV lẻ vào danh sách hiện tại" : "Add more WAV files"}
+                title={isVi ? "Thêm file audio vào danh sách hiện tại" : "Add audio files"}
               >
-                <PlusIcon size={12} /> {isVi ? "Thêm WAV" : "Add WAV"}
+                <PlusIcon size={12} /> {isVi ? "Thêm file" : "Add Files"}
               </button>
             )}
             <button type="button" className="win-btn compact" disabled={isBusy} onClick={onReloadSource}>
@@ -1410,7 +1410,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               </span>
               <div className="mt-dest-alerts">
                 {selectedCount === 0 && (
-                  <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 WAV" : "Select at least 1 WAV"}</span>
+                  <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 file" : "Select at least 1 file"}</span>
                 )}
                 {mtTargetDaws.length === 0 && (
                   <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 DAW đích" : "Select at least 1 DAW"}</span>

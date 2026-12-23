@@ -115,17 +115,6 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             <MeterIcon size={26} />
           </div>
           <h1 className="hero-title">Auto Gain-Staging &amp; Song Structure</h1>
-          <p className="hero-desc">
-            {isVi ? (
-              <>
-                Kéo thả hoặc chọn file Project DAW (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) để nhận diện cấu trúc bài nhạc và cân chỉnh Clip Gain chuẩn <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
-              </>
-            ) : (
-              <>
-                Drop or select a DAW Project (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) to detect song structure markers and apply 8-bar Clip Gain calibrated to <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
-              </>
-            )}
-          </p>
           <div className="hero-actions">
             <button
               type="button"
@@ -134,7 +123,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               onClick={onBrowseProject}
             >
               <MeterIcon size={15} />
-              <span>{isVi ? "Chọn file Project DAW..." : "Choose DAW Project..."}</span>
+              <span>{isVi ? "Chọn Project..." : "Choose Project..."}</span>
             </button>
           </div>
         </div>

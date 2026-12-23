@@ -331,9 +331,12 @@ def detect_song_structure(
     eff_sr_ref = 6000.0
     max_bars = 0
 
+    from engine.dsp.audio_convert import ensure_readable_wav
+
     for item in normalized_items:
+        resolved_path = ensure_readable_wav(item["wav_path"]) or item["wav_path"]
         try:
-            with open(item["wav_path"], "rb") as f:
+            with open(resolved_path, "rb") as f:
                 parsed = _parse_wav_header(f)
                 if parsed is None:
                     continue

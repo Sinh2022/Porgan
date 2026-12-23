@@ -120,29 +120,30 @@ def _parse_wav_header(f) -> Optional[tuple[int, int, int, int, int, int, int]]:
 
 
 def read_wav_metadata(path: str) -> Optional[dict]:
-    """Fast header-only WAV metadata reader."""
+    """Fast header-only WAV metadata reader with fallback for AIFF/compressed audio."""
     if not path or not os.path.isfile(path):
         return None
     try:
         with open(path, "rb") as f:
             parsed = _parse_wav_header(f)
-            if parsed is None:
-                return None
-            afmt, nch, sr, ba, bps, _doff, data_sz = parsed
-            total_frames = data_sz // ba
-            if total_frames <= 0:
-                return None
-            return {
-                "afmt": afmt,
-                "channels": nch,
-                "sr": sr,
-                "block_align": ba,
-                "bps": bps,
-                "total_frames": total_frames,
-                "duration": total_frames / float(sr),
-            }
+            if parsed is not None:
+                afmt, nch, sr, ba, bps, _doff, data_sz = parsed
+                total_frames = data_sz // ba
+                if total_frames > 0:
+                    return {
+                        "afmt": afmt,
+                        "channels": nch,
+                        "sr": sr,
+                        "block_align": ba,
+                        "bps": bps,
+                        "total_frames": total_frames,
+                        "duration": total_frames / float(sr),
+                    }
     except OSError:
         return None
+    from engine.dsp.audio_convert import read_audio_metadata
+
+    return read_audio_metadata(path)
 
 
 def read_wav_peaks(
@@ -153,8 +154,21 @@ def read_wav_peaks(
 ) -> Optional[dict]:
     if not path or not os.path.isfile(path):
         return None
+    target_path = path
     try:
-        with open(path, "rb") as f:
+        with open(target_path, "rb") as f:
+            parsed = _parse_wav_header(f)
+    except OSError:
+        return None
+    if parsed is None:
+        from engine.dsp.audio_convert import ensure_readable_wav
+
+        resolved = ensure_readable_wav(path)
+        if not resolved:
+            return None
+        target_path = resolved
+    try:
+        with open(target_path, "rb") as f:
             parsed = _parse_wav_header(f)
             if parsed is None:
                 return None

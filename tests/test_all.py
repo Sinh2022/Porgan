@@ -1729,6 +1729,125 @@ def test_native_daw_templates():
     print("[PASS] test_native_daw_templates")
 
 
+def _encode_ieee_extended_80(sr: int) -> bytes:
+    """Encode integer sample rate to 10-byte IEEE 754 extended big-endian."""
+    if sr <= 0:
+        return b"\x00" * 10
+    mant, exp = math.frexp(float(sr))
+    expon = (exp - 1) + 16383
+    scaled = int(round(mant * (1 << 64)))
+    hi = (scaled >> 32) & 0xFFFFFFFF
+    lo = scaled & 0xFFFFFFFF
+    return struct.pack(">HII", expon, hi, lo)
+
+
+def _write_test_aiff(path: str, sr: int, bps: int, samples: list[float], is_float: bool = False) -> None:
+    """Write a mono AIFF (PCM 16/24 BE) or AIFC (fl32 BE) file for testing."""
+    import array as _array
+
+    n = len(samples)
+    sr_b = _encode_ieee_extended_80(sr)
+    if is_float:
+        form_type = b"AIFC"
+        comp = b"fl32"
+        comm_body = struct.pack(">hIh", 1, n, 32) + sr_b + comp + b"\x00"
+        arr = _array.array("f", samples)
+        arr.byteswap()
+        pcm = arr.tobytes()
+    elif bps == 16:
+        form_type = b"AIFF"
+        comm_body = struct.pack(">hIh", 1, n, 16) + sr_b
+        arr = _array.array("h", [max(-32768, min(32767, int(round(s * 32767.0)))) for s in samples])
+        arr.byteswap()
+        pcm = arr.tobytes()
+    elif bps == 24:
+        form_type = b"AIFF"
+        comm_body = struct.pack(">hIh", 1, n, 24) + sr_b
+        buf = bytearray()
+        for s in samples:
+            iv = max(-8388608, min(8388607, int(round(s * 8388607.0))))
+            buf += iv.to_bytes(3, "big", signed=True)
+        pcm = bytes(buf)
+    else:
+        raise ValueError(f"Unsupported test AIFF bps: {bps}")
+
+    ssnd_body = struct.pack(">II", 0, 0) + pcm
+    comm_chunk = b"COMM" + struct.pack(">I", len(comm_body)) + comm_body + (b"\x00" if len(comm_body) & 1 else b"")
+    ssnd_chunk = b"SSND" + struct.pack(">I", len(ssnd_body)) + ssnd_body + (b"\x00" if len(ssnd_body) & 1 else b"")
+    form_sz = 4 + len(comm_chunk) + len(ssnd_chunk)
+    with open(path, "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", form_sz) + form_type + comm_chunk + ssnd_chunk)
+
+
+def test_audio_format_conversion():
+    from engine.dsp.audio_convert import convert_audio_to_wav, find_ffmpeg, read_audio_metadata
+    from engine.dsp.key_detect import detect_key_from_wavs
+    from engine.dsp.tempo import detect_bpm_from_wavs
+    from engine.core.multitrack import create_projects_from_multitrack
+    from engine.daws.cubase_nuendo import _find_chunk_indices, load_rif2_chunks, validate_nuendo_arch
+
+    with tempfile.TemporaryDirectory() as td:
+        stems_dir = os.path.join(td, "stems_aiff")
+        os.makedirs(stems_dir)
+        sr = 8000
+        n = int(sr * 1.5)
+        tone = [0.5 * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)]
+
+        aif16 = os.path.join(stems_dir, "Kick.aif")
+        aif24 = os.path.join(stems_dir, "Bass.aiff")
+        aif32 = os.path.join(stems_dir, "Pad.aifc")
+        _write_test_aiff(aif16, sr, 16, tone, is_float=False)
+        _write_test_aiff(aif24, sr, 24, tone, is_float=False)
+        _write_test_aiff(aif32, sr, 32, tone, is_float=True)
+
+        for p, expected_bps in ((aif16, 16), (aif24, 24), (aif32, 32)):
+            meta = read_audio_metadata(p)
+            assert meta is not None and meta["sr"] == sr and meta["bps"] == expected_bps and meta["total_frames"] == n
+            out_wav = os.path.join(td, os.path.basename(p) + ".wav")
+            convert_audio_to_wav(p, out_wav)
+            w_meta = read_audio_metadata(out_wav)
+            assert w_meta is not None and w_meta["sr"] == sr and w_meta["total_frames"] == n
+
+        # Verify DSP works directly on .aif inputs via ensure_readable_wav
+        bpm, _ = detect_bpm_from_wavs([aif16])
+        assert 20.0 <= bpm <= 300.0
+        kinfo = detect_key_from_wavs([aif24])
+        assert "key" in kinfo
+
+        # Optional ffmpeg FLAC test when ffmpeg is installed
+        if find_ffmpeg():
+            import subprocess as _subprocess
+
+            flac_p = os.path.join(stems_dir, "Vocal.flac")
+            wav_src = os.path.join(td, "vocal_src.wav")
+            _write_test_wav(wav_src, sr, 1.5, [(0.1, 1.4)])
+            kwargs = {"creationflags": 0x08000000} if os.name == "nt" else {}
+            _subprocess.run([find_ffmpeg(), "-y", "-v", "error", "-i", wav_src, flac_p], check=True, **kwargs)
+            assert os.path.isfile(flac_p)
+
+        # Create Nuendo project with copy_audio=False: non-WAV stems must still auto-convert into out_dir/Audio/
+        out_dir = os.path.join(td, "out_nuendo")
+        res = create_projects_from_multitrack(
+            [stems_dir],
+            ["nuendo"],
+            out_dir=out_dir,
+            project_name="AiffSession",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            create_subfolder=False,
+            copy_audio=False,
+        )
+        assert res["converted_count"] >= 3, f"Expected >=3 converted files, got {res['converted_count']}"
+        assert os.path.isfile(os.path.join(out_dir, "Audio", "Kick.wav"))
+        assert os.path.isfile(os.path.join(out_dir, "Audio", "Bass.wav"))
+        assert os.path.isfile(os.path.join(out_dir, "Audio", "Pad.wav"))
+        npr_out = res["outputs"][0]["output_path"]
+        _, cs_out = load_rif2_chunks(npr_out)
+        validate_nuendo_arch(cs_out[_find_chunk_indices(cs_out)[0]][3])
+
+    print("[PASS] test_audio_format_conversion")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -1754,4 +1873,5 @@ if __name__ == "__main__":
     test_backup_safety_and_copy_verification()
     test_custom_bus_keywords()
     test_native_daw_templates()
-    print("\nALL 24 TESTS PASSED!")
+    test_audio_format_conversion()
+    print("\nALL 25 TESTS PASSED!")
