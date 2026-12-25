@@ -1152,12 +1152,13 @@ def test_song_structure_detection():
             f"Duplicate adjacent labels in {mix_labels}"
         )
 
-        # Case 3: Uniform 32-bar BGM loop -> MUST collapse to 1 section, no hallucinated PRE/POST/BRIDGE/OUTRO
+        # Case 3: Uniform 32-bar BGM loop -> MUST collapse to 1 section and abstain to UNKNOWN
         uni_mix = os.path.join(tmp, "UniformBGM.wav")
         _write_synthetic_sectioned_wav(uni_mix, sr, bar_sec, [(0.35, 330.0)] * 32)
         secs_uni = detect_song_structure([{"wav_path": uni_mix, "bus": "KEY BUS", "name": "UniformBGM"}], bpm=120.0)
         assert len(secs_uni) == 1, f"Uniform loop should be 1 section, got {secs_uni}"
-        assert secs_uni[0].label == "VERSE", f"Uniform loop should be VERSE, got {secs_uni[0].label}"
+        assert secs_uni[0].label == "UNKNOWN", f"Uniform loop should abstain to UNKNOWN, got {secs_uni[0].label}"
+        assert secs_uni[0].label_confidence < 0.45, f"Uniform loop should have low label_confidence: {secs_uni[0]}"
 
         # Case 4: Simple VERSE -> CHORUS -> VERSE -> FINAL CHORUS (no INTRO/PRE/POST/BRIDGE/OUTRO)
         vc_mix = os.path.join(tmp, "VerseChorusOnly.wav")
@@ -2328,6 +2329,127 @@ def test_p0_daw_adapter_timelines():
     print("[PASS] test_p0_daw_adapter_timelines")
 
 
+def test_p1_structure_edges_confidence_and_clustering():
+    import time
+    from engine.dsp.structure import (
+        StructureConfig,
+        analyze_song_structure,
+        detect_song_structure,
+        group_sections,
+    )
+
+    sr = 8000
+    bsec = 2.0
+    with tempfile.TemporaryDirectory() as tmp:
+        # 1. Short 4-bar cue -> UNKNOWN + warning ("Insufficient duration...")
+        short_p = os.path.join(tmp, "Short4.wav")
+        _write_synthetic_sectioned_wav(short_p, sr, bsec, [(0.4, 440.0)] * 4)
+        res_short = analyze_song_structure([{"wav_path": short_p, "bus": "KEY BUS", "name": "Short4"}], bpm=120.0)
+        assert len(res_short.sections) == 1
+        assert res_short.sections[0].label == "UNKNOWN"
+        assert res_short.sections[0].label_confidence < 0.45
+        assert any("Insufficient duration" in w for w in res_short.warnings)
+
+        # 2. Quiet ambient intro & fade-out outro (-54 dBFS) must NOT be trimmed out
+        amb_p = os.path.join(tmp, "AmbientTails.wav")
+        _write_synthetic_sectioned_wav(
+            amb_p, sr, bsec,
+            [(0.0022, 220.0)] * 8 + [(0.25, 261.6)] * 8 + [(0.60, 392.0)] * 8 + [(0.0022, 220.0)] * 8,
+        )
+        secs_amb = detect_song_structure([{"wav_path": amb_p, "bus": "SYNTH BUS", "name": "AmbientTails"}], bpm=120.0)
+        assert secs_amb[0].start_bar == 1 and secs_amb[-1].end_bar >= 31, f"Ambient tails trimmed: {secs_amb}"
+
+        # 3. Role-normalized density: 6 drum mics + 1 vocal vs 1 drum stem + 1 vocal must have identical density
+        v_p = os.path.join(tmp, "LeadVoc.wav")
+        _write_synthetic_sectioned_wav(v_p, sr, bsec, [(0.3, 440.0)] * 8 + [(0.7, 659.3)] * 8)
+        d_paths = []
+        for idx in range(6):
+            dp = os.path.join(tmp, f"Drum_{idx}.wav")
+            _write_synthetic_sectioned_wav(dp, sr, bsec, [(0.25, 90.0)] * 8 + [(0.75, 110.0)] * 8, impulsive=True)
+            d_paths.append(dp)
+        res_6 = analyze_song_structure(
+            [{"wav_path": p, "bus": "DRUM BUS", "name": f"Drum_{i}"} for i, p in enumerate(d_paths)]
+            + [{"wav_path": v_p, "bus": "VOCAL BUS", "name": "LeadVoc"}],
+            bpm=120.0,
+        )
+        res_1 = analyze_song_structure(
+            [{"wav_path": d_paths[0], "bus": "DRUM BUS", "name": "Drum_0"},
+             {"wav_path": v_p, "bus": "VOCAL BUS", "name": "LeadVoc"}],
+            bpm=120.0,
+        )
+        assert abs(res_6.sections[0].stem_density - res_1.sections[0].stem_density) < 0.02, (
+            f"Role density bias: {res_6.sections[0].stem_density} vs {res_1.sections[0].stem_density}"
+        )
+
+        # 4. UPGMA clustering order-invariance
+        s_a = {"rms_db": -12.0, "rel_band_db": [0.0]*6, "chroma": [1.0]+[0.0]*11, "vec": [1.0, 0.0, 0.0]}
+        s_b = {"rms_db": -6.0, "rel_band_db": [1.0]*6, "chroma": [0.0, 1.0]+[0.0]*10, "vec": [0.0, 1.0, 0.0]}
+        s_a2 = {"rms_db": -11.8, "rel_band_db": [0.1]*6, "chroma": [0.99, 0.1]+[0.0]*10, "vec": [0.99, 0.1, 0.0]}
+        cfg = StructureConfig()
+        c_fwd, sc_fwd = group_sections([dict(s_a), dict(s_b), dict(s_a2)], cfg)
+        c_rev, sc_rev = group_sections([dict(s_a2), dict(s_b), dict(s_a)], cfg)
+        assert sc_fwd[0] == sc_fwd[2] and sc_fwd[0] != sc_fwd[1]
+        assert sc_rev[0] == sc_rev[2] and sc_rev[0] != sc_rev[1]
+
+        # 5. Long track (> 320 bars) P2 banded SSM guard + perf (< 5s)
+        long_p = os.path.join(tmp, "Long360.wav")
+        _write_synthetic_sectioned_wav(
+            long_p, 8000, 1.0,
+            ([(0.25, 220.0)] * 16 + [(0.65, 523.3)] * 16) * 11 + [(0.20, 220.0)] * 8,
+        )
+        t0 = time.perf_counter()
+        res_long = analyze_song_structure([{"wav_path": long_p, "bus": "KEY BUS", "name": "Long360"}], bpm=240.0)
+        dt_long = time.perf_counter() - t0
+        assert dt_long < 6.0, f"Long 360-bar track too slow: {dt_long:.2f}s"
+        assert any("banded local SSM" in w for w in res_long.warnings)
+        assert len(res_long.sections) >= 4
+        # Check hard invariants & calibrated fields
+        for k, sec in enumerate(res_long.sections):
+            assert 0.0 <= sec.boundary_confidence <= 1.0
+            assert 0.0 <= sec.label_confidence <= 1.0
+            assert sec.start_bar < sec.end_bar and sec.start_sec < sec.end_sec
+            if k > 0:
+                assert sec.start_sec >= res_long.sections[k - 1].end_sec - 1e-4
+
+    print("[PASS] test_p1_structure_edges_confidence_and_clustering")
+
+
+def test_p1_native_marker_writing_all_daws():
+    """Verify idempotent marker writing across all 7 marker-supporting DAWs (no duplicates on re-run)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        audio_dir = os.path.join(tmp, "Audio")
+        os.makedirs(audio_dir)
+        _write_synthetic_sectioned_wav(
+            os.path.join(audio_dir, "Drums.wav"), 8000, 2.0,
+            [(0.20, 90.0)] * 8 + [(0.80, 110.0)] * 8,
+            impulsive=True,
+        )
+        _write_synthetic_sectioned_wav(
+            os.path.join(audio_dir, "Piano.wav"), 8000, 2.0,
+            [(0.22, 261.6)] * 8 + [(0.60, 523.3)] * 8,
+        )
+        out_dir = os.path.join(tmp, "Out")
+        daws = ["nuendo", "flstudio", "dawproject", "ableton", "reaper", "waveform", "ardour"]
+        res = create_projects_from_multitrack(
+            [audio_dir],
+            daws,
+            out_dir=out_dir,
+            project_name="MarkerIdemTest",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            detect_markers=True,
+        )
+        assert len(res["outputs"]) == len(daws)
+        # Re-run organize_project on each output and verify markers don't duplicate
+        for out in res["outputs"]:
+            p1 = out["output_path"]
+            p2 = p1 + ".rerun" + os.path.splitext(p1)[1]
+            res2 = organize_project(p1, p2, overwrite=False, silence_cfg=SilenceConfig(enabled=False), detect_markers=True)
+            assert len(res2["markers"]) == len(out["markers"]), f"Marker count changed on re-run for {out['daw']}"
+
+    print("[PASS] test_p1_native_marker_writing_all_daws")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -2357,4 +2479,6 @@ if __name__ == "__main__":
     test_nuendo_multilane_automation_and_ppool_pointers()
     test_p0_audio_decoding_and_resampling()
     test_p0_daw_adapter_timelines()
-    print("\nALL 28 TESTS PASSED!")
+    test_p1_structure_edges_confidence_and_clustering()
+    test_p1_native_marker_writing_all_daws()
+    print("\nALL 30 TESTS PASSED!")

@@ -19,7 +19,7 @@ from engine.dsp.audio_convert import (
     read_audio_metadata,
 )
 from engine.dsp.silence import SilenceConfig, read_wav_metadata
-from engine.dsp.structure import detect_song_structure
+from engine.dsp.structure import analyze_song_structure, detect_song_structure
 from engine.dsp.tempo import detect_bpm_from_wavs
 from engine.daws.ableton import organize_ableton
 from engine.daws.ardour import organize_ardour
@@ -1509,7 +1509,12 @@ def create_projects_from_multitrack(
             {"wav_path": w["path"], "bus": classify_track(w["stem"], group_vocals=group_vocals) or "FX BUS", "name": w["stem"]}
             for w in wav_infos
         ]
-        markers_list = [s.to_dict() for s in detect_song_structure(wav_items_mt, bpm, time_sig_num, time_sig_den)]
+        markers_list = [
+            s.to_dict()
+            for s in analyze_song_structure(
+                wav_items_mt, bpm, time_sig_num, time_sig_den, arrangement_mode="aligned_stems"
+            ).sections
+        ]
 
     tmpl_map = {str(k).strip().lower(): str(v).strip() for k, v in (template_paths or {}).items() if v}
     outputs: list[dict] = []

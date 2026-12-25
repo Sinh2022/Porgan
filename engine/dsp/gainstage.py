@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from engine.core.classifier import classify_track
 from engine.dsp.silence import _parse_wav_header
-from engine.dsp.structure import SongSection, detect_song_structure
+from engine.dsp.structure import SongSection, analyze_song_structure, detect_song_structure
 
 
 @dataclass
@@ -939,6 +939,13 @@ def _sections_from_override(sections_override: list[dict[str, Any]], bpm: float,
                 color_hex=str(item.get("color_hex") or section_color_for(lbl)),
                 energy=float(item.get("energy", 0.5)),
                 stem_density=float(item.get("stem_density", 0.5)),
+                boundary_confidence=float(item.get("boundary_confidence", 1.0)),
+                label_confidence=float(item.get("label_confidence", 1.0)),
+                evidence=dict(item.get("evidence") or {}),
+                warnings=list(item.get("warnings") or []),
+                cluster_id=int(item.get("cluster_id", -1)),
+                source=str(item.get("source") or "user_edited"),
+                boundary_offset_sec=float(item.get("boundary_offset_sec", 0.0)),
             )
         )
     return out
@@ -1022,7 +1029,16 @@ def analyze_project_gain_staging(
     if sections_override is not None and len(sections_override) > 0:
         sections = _sections_from_override(sections_override, bpm, ts_num, ts_den)
     else:
-        sections = detect_song_structure(wav_items, bpm, ts_num, ts_den)
+        st_res = analyze_song_structure(
+            wav_items,
+            bpm,
+            ts_num,
+            ts_den,
+            arrangement_mode=arrangement_mode,
+            extra_warnings=structure_warnings,
+        )
+        sections = st_res.sections
+        structure_warnings = list(st_res.warnings)
         if not used_timeline_spans and timeline_origin_sec > 0.0:
             bar_sec = (60.0 / max(20.0, bpm)) * max(1, ts_num) * (4.0 / max(1, ts_den))
             for s in sections:

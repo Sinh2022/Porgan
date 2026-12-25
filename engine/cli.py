@@ -11,7 +11,7 @@ if _REPO_ROOT not in sys.path:
 
 from engine.dsp.gainstage import GainStageConfig, analyze_project_gain_staging
 from engine.dsp.silence import SilenceConfig
-from engine.dsp.structure import detect_song_structure
+from engine.dsp.structure import analyze_song_structure, detect_song_structure
 from engine.dsp.tempo import detect_bpm_detailed, detect_bpm_from_wavs
 from engine.dsp.key_detect import detect_key_from_wavs
 from engine.core.classifier import bus_override_scope, get_active_vocal_bus_name, list_bus_definitions
@@ -229,11 +229,16 @@ def main():
             bpm_info = detect_bpm_detailed(wav_paths)
             key_info = detect_key_from_wavs(wav_paths)
             sections_out = None
+            struct_warnings: list[str] = []
+            arrangement_mode = "aligned_stems"
             if req.get("include_structure") and wav_paths:
                 track_meta = req.get("track_meta")
                 struct_inputs = track_meta if track_meta else wav_paths
                 bpm_for_struct = float(req.get("bpm_override") or bpm_info["bpm"] or 120.0)
-                sections_out = [s.to_dict() for s in detect_song_structure(struct_inputs, bpm_for_struct)]
+                st_res = analyze_song_structure(struct_inputs, bpm_for_struct, arrangement_mode="aligned_stems")
+                sections_out = [s.to_dict() for s in st_res.sections]
+                struct_warnings = list(st_res.warnings)
+                arrangement_mode = st_res.arrangement_mode
             _emit(
                 {
                     "type": "result",
@@ -249,6 +254,8 @@ def main():
                         "alt_short": key_info["alt_short"],
                         "alt_camelot": key_info["alt_camelot"],
                         "sections": sections_out,
+                        "arrangement_mode": arrangement_mode,
+                        "structure_warnings": struct_warnings,
                     },
                 }
             )
@@ -272,7 +279,15 @@ def main():
                 items = tl_info.get("stems") or []
                 arrangement_mode = str(tl_info.get("arrangement_mode") or "source_audio_only")
                 warnings_out = list(tl_info.get("warnings") or [])
-            sections = [s.to_dict() for s in detect_song_structure(items, bpm_val, ts_num, ts_den)]
+            st_res = analyze_song_structure(
+                items,
+                bpm_val,
+                ts_num,
+                ts_den,
+                arrangement_mode=arrangement_mode,
+                extra_warnings=warnings_out,
+            )
+            sections = [s.to_dict() for s in st_res.sections]
             _emit({
                 "type": "result",
                 "ok": True,
@@ -280,8 +295,8 @@ def main():
                     "sections": sections,
                     "bpm": bpm_val,
                     "time_sig": f"{ts_num}/{ts_den}",
-                    "arrangement_mode": arrangement_mode,
-                    "warnings": warnings_out,
+                    "arrangement_mode": st_res.arrangement_mode,
+                    "warnings": st_res.warnings,
                 },
             })
             return
