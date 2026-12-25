@@ -1403,7 +1403,10 @@ def label_sections(
                     and ((ch_mean_db - si["rms_db"] >= 1.2) or (ch_mean_low - si["low_db"] >= 1.8))
                 )
                 if is_breakdown or is_harmonic_contrast:
-                    si["label"] = "BRIDGE"
+                    if any_vocal_active and si["vocal_act"] < 0.15 and (ch_mean_db - si["rms_db"] < 3.5) and (si["rms_db"] >= verse_ref_db + 1.0):
+                        si["label"] = "INSTRUMENTAL"
+                    else:
+                        si["label"] = "BRIDGE"
 
     # 5. PRE-CHORUS
     for i in range(2, n_segs):
