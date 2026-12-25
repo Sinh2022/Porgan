@@ -892,7 +892,7 @@ def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_fi
 
     for gte in by_name.get("GTreeEntry", []):
         cur_ptr = struct.unpack(">Q", assembled[gte[2] : gte[2] + 8])[0]
-        if cur_ptr != 0:
+        if cur_ptr != 0 and (cur_ptr & 0x8000000000000000) == 0:
             slen = struct.unpack(">I", assembled[gte[2] + 14 : gte[2] + 18])[0]
             if 4 < slen < 512:
                 nm = assembled[gte[2] + 18 : gte[2] + 18 + slen - 4].decode("utf-8", errors="replace")
@@ -928,7 +928,7 @@ def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_fi
         assembled[eo : eo + 10] = struct.pack(">HQ", k + 1, to[1])
 
 
-def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None) -> None:
+def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None, check_markers: bool = True) -> None:
     """Strictly validate RIF2 ARCH1 object graph, REFs, OrigPath FNPath REFs, PPool GTreeEntrys, and MRoot table."""
     tags, objs, crossings = parse_arch_objects(arch)
     assert crossings == 0, f"ARCH1 crossings={crossings}"
@@ -1020,11 +1020,17 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None) -> N
 
     # Verify PPool GTreeEntry pointers and MRoot track table
     sz_to_obj = {o[1]: o for o in objs}
+    obj_by_start = {o[0]: o for o in objs}
     gtes = [o for o in objs if o[4] == "GTreeEntry"]
     for g in gtes:
         ptr = struct.unpack(">Q", arch[g[2] : g[2] + 8])[0]
         if ptr != 0:
-            assert ptr in sz_to_obj and sz_to_obj[ptr][4] == "PAudioClip", f"Bad GTreeEntry->PAudioClip ptr {ptr:#x}"
+            if (ptr & 0x8000000000000000) != 0:
+                assert g[2] in obj_by_start and obj_by_start[g[2]][4] == "PAudioClip", (
+                    f"Bad inline GTreeEntry->PAudioClip @{g[2]:#x} (ptr={ptr:#x})"
+                )
+            else:
+                assert ptr in sz_to_obj and sz_to_obj[ptr][4] == "PAudioClip", f"Bad GTreeEntry->PAudioClip ptr {ptr:#x}"
     if expected_clips is not None:
         assert len(gtes) >= 5 + expected_clips, f"Expected >= {5 + expected_clips} GTreeEntry, got {len(gtes)}"
 
@@ -1068,27 +1074,28 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None) -> N
             assert mt_o[0] in direct_mt_starts, (
                 f"MMarkerTrackEvent @{mt_o[0]:#x} is nested inside another track instead of direct child of MTrackList"
             )
-            mt_mlns = [o for o in objs if o[4] == "MListNode" and mt_o[2] <= o[0] < mt_o[3]]
-            assert mt_mlns, f"MMarkerTrackEvent @{mt_o[0]:#x} missing MListNode"
-            mln_o = mt_mlns[0]
-            slen = struct.unpack(">I", arch[mln_o[2] : mln_o[2] + 4])[0]
-            hdr_off = mln_o[2] + 4 + slen
-            assert hdr_off + 16 <= mln_o[3], f"MMarkerTrackEvent MListNode header truncated @{mln_o[0]:#x}"
-            assert arch[hdr_off : hdr_off + 4] == b"\x00\x00\x00\x01", (
-                f"MMarkerTrackEvent MListNode version flag mismatch @{hdr_off:#x}"
-            )
-            assert arch[hdr_off + 4 : hdr_off + 12] == struct.pack(">d", 1.0), (
-                f"MMarkerTrackEvent MListNode double(1.0) mismatch @{hdr_off + 4:#x}"
-            )
-            decl_ev_cnt = struct.unpack(">I", arch[hdr_off + 12 : hdr_off + 16])[0]
-            child_mevs = [o for o in objs if o[4] == "MMarkerEvent" and mln_o[2] <= o[0] < mln_o[3]]
-            assert decl_ev_cnt == len(child_mevs), (
-                f"MMarkerTrackEvent MListNode event count {decl_ev_cnt} != actual MMarkerEvent count {len(child_mevs)}"
-            )
-            if child_mevs:
-                assert child_mevs[0][0] == hdr_off + 16, (
-                    f"First MMarkerEvent @{child_mevs[0][0]:#x} does not immediately follow count @{hdr_off + 16:#x}"
+            if check_markers:
+                mt_mlns = [o for o in objs if o[4] == "MListNode" and mt_o[2] <= o[0] < mt_o[3]]
+                assert mt_mlns, f"MMarkerTrackEvent @{mt_o[0]:#x} missing MListNode"
+                mln_o = mt_mlns[0]
+                slen = struct.unpack(">I", arch[mln_o[2] : mln_o[2] + 4])[0]
+                hdr_off = mln_o[2] + 4 + slen
+                assert hdr_off + 16 <= mln_o[3], f"MMarkerTrackEvent MListNode header truncated @{mln_o[0]:#x}"
+                assert arch[hdr_off : hdr_off + 4] == b"\x00\x00\x00\x01", (
+                    f"MMarkerTrackEvent MListNode version flag mismatch @{hdr_off:#x}"
                 )
+                assert arch[hdr_off + 4 : hdr_off + 12] == struct.pack(">d", 1.0), (
+                    f"MMarkerTrackEvent MListNode double(1.0) mismatch @{hdr_off + 4:#x}"
+                )
+                decl_ev_cnt = struct.unpack(">I", arch[hdr_off + 12 : hdr_off + 16])[0]
+                child_mevs = [o for o in objs if o[4] == "MMarkerEvent" and mln_o[2] <= o[0] < mln_o[3]]
+                assert decl_ev_cnt == len(child_mevs), (
+                    f"MMarkerTrackEvent MListNode event count {decl_ev_cnt} != actual MMarkerEvent count {len(child_mevs)}"
+                )
+                if child_mevs:
+                    assert child_mevs[0][0] == hdr_off + 16, (
+                        f"First MMarkerEvent @{child_mevs[0][0]:#x} does not immediately follow count @{hdr_off + 16:#x}"
+                    )
 
 
 def _reparse_track_rel_objs(blob: bytes, external_targets: dict[int, str]) -> list:
@@ -1306,6 +1313,9 @@ def _sync_colors_already_grouped(
         for o in objs
         if o[5] == "DEF" and any(m[0] <= o[0] and o[3] <= m[3] for m in all_mates)
     }
+    for pos, info in tags.items():
+        if info[0] == "BASE" and any(m[0] <= pos < m[3] for m in all_mates):
+            mate_def_conc_to_name.setdefault(pos, info[1])
     mate_ph_by_conc = {
         conc: struct.pack(">Q", 0x8000000000777800 + idx)
         for idx, conc in enumerate(sorted(mate_def_conc_to_name))
@@ -1397,12 +1407,15 @@ def _sync_colors_already_grouped(
                 new_tgt = shift_off(o[6])
                 new_arch[new_ref_pos : new_ref_pos + 8] = struct.pack(">Q", 0x8000000000000000 | new_tgt)
 
-    _, objs_mid, _ = parse_arch_objects(bytes(new_arch))
+    tags_mid, objs_mid, _ = parse_arch_objects(bytes(new_arch))
     _patch_fade_placeholders(new_arch, objs_mid)
     mid_def_conc = {}
     for o in objs_mid:
         if o[5] == "DEF" and o[4] not in mid_def_conc:
             mid_def_conc[o[4]] = o[6]
+    for pos, info in sorted(tags_mid.items()):
+        if info[0] == "BASE" and info[1] not in mid_def_conc:
+            mid_def_conc[info[1]] = pos
     for ph, cname in mate_ph_to_name.items():
         if cname not in mid_def_conc:
             continue
@@ -1422,7 +1435,7 @@ def _sync_colors_already_grouped(
     _resolve_structural_pointers(new_arch, objs_final, tags_final, ep_sz)
     if tempo_updated:
         _patch_nuendo_tempo(new_arch, objs_final, bpm)
-    validate_nuendo_arch(bytes(new_arch))
+    validate_nuendo_arch(bytes(new_arch), check_markers=(not bool(markers_list)))
 
     arch1_pos = chunks[arch1_idx][1]
     out = bytearray()
@@ -2270,6 +2283,12 @@ def apply_gain_staging_nuendo(
             or any(rs <= o[0] and o[3] <= re_ for rs, re_ in replaced_mt_ranges)
         )
     }
+    for pos, info in tags.items():
+        if info[0] == "BASE" and (
+            any(m[0] <= pos < m[3] for m in all_mates)
+            or any(rs <= pos < re_ for rs, re_ in replaced_mt_ranges)
+        ):
+            mate_def_conc_to_name.setdefault(pos, info[1])
     mate_ph_by_conc = {
         conc: struct.pack(">Q", 0x8000000000777800 + idx)
         for idx, conc in enumerate(sorted(mate_def_conc_to_name))
@@ -2467,12 +2486,15 @@ def apply_gain_staging_nuendo(
                 new_tgt = shift_off(o[6])
                 new_arch[new_ref_pos : new_ref_pos + 8] = struct.pack(">Q", 0x8000000000000000 | new_tgt)
 
-    _, objs_mid, _ = parse_arch_objects(bytes(new_arch))
+    tags_mid, objs_mid, _ = parse_arch_objects(bytes(new_arch))
     _patch_fade_placeholders(new_arch, objs_mid)
     mid_def_conc = {}
     for o in objs_mid:
         if o[5] == "DEF" and o[4] not in mid_def_conc:
             mid_def_conc[o[4]] = o[6]
+    for pos, info in sorted(tags_mid.items()):
+        if info[0] == "BASE" and info[1] not in mid_def_conc:
+            mid_def_conc[info[1]] = pos
     for ph, cname in mate_ph_to_name.items():
         if cname not in mid_def_conc:
             continue

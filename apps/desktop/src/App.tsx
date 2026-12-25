@@ -614,7 +614,7 @@ export const App: React.FC = () => {
         setTimeout(() => setProgressPct(0), 1200);
       }
     },
-    [addRecent, buildSilencePayload, pushLog]
+    [addRecent, buildSilencePayload, detectedSections, pushLog]
   );
 
   const executeCreateMultitrack = useCallback(
@@ -753,7 +753,7 @@ export const App: React.FC = () => {
         setTimeout(() => setProgressPct(0), 1200);
       }
     },
-    [addRecent, buildSilencePayload, defaultOutDir, pushLog]
+    [addRecent, buildSilencePayload, defaultOutDir, detectedSections, mtTemplateOverrides, pushLog]
   );
 
   const runAudioAnalysis = useCallback(
