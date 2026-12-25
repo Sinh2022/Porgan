@@ -492,8 +492,8 @@ def _build_marker_track_blob(
 
     mln_body = (
         _pack_nuendo_str("SONG STRUCTURE")
-        + b"\x00\x00\x00\x01\x3f\xf0"
-        + (b"\x00" * 8)
+        + b"\x00\x00\x00\x01"
+        + struct.pack(">d", 1.0)
         + struct.pack(">I", len(ev_blobs))
         + b"".join(ev_blobs)
     )
@@ -1067,6 +1067,27 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None) -> N
             assert mt_o[0] in direct_mt_starts, (
                 f"MMarkerTrackEvent @{mt_o[0]:#x} is nested inside another track instead of direct child of MTrackList"
             )
+            mt_mlns = [o for o in objs if o[4] == "MListNode" and mt_o[2] <= o[0] < mt_o[3]]
+            assert mt_mlns, f"MMarkerTrackEvent @{mt_o[0]:#x} missing MListNode"
+            mln_o = mt_mlns[0]
+            slen = struct.unpack(">I", arch[mln_o[2] : mln_o[2] + 4])[0]
+            hdr_off = mln_o[2] + 4 + slen
+            assert hdr_off + 16 <= mln_o[3], f"MMarkerTrackEvent MListNode header truncated @{mln_o[0]:#x}"
+            assert arch[hdr_off : hdr_off + 4] == b"\x00\x00\x00\x01", (
+                f"MMarkerTrackEvent MListNode version flag mismatch @{hdr_off:#x}"
+            )
+            assert arch[hdr_off + 4 : hdr_off + 12] == struct.pack(">d", 1.0), (
+                f"MMarkerTrackEvent MListNode double(1.0) mismatch @{hdr_off + 4:#x}"
+            )
+            decl_ev_cnt = struct.unpack(">I", arch[hdr_off + 12 : hdr_off + 16])[0]
+            child_mevs = [o for o in objs if o[4] == "MMarkerEvent" and mln_o[2] <= o[0] < mln_o[3]]
+            assert decl_ev_cnt == len(child_mevs), (
+                f"MMarkerTrackEvent MListNode event count {decl_ev_cnt} != actual MMarkerEvent count {len(child_mevs)}"
+            )
+            if child_mevs:
+                assert child_mevs[0][0] == hdr_off + 16, (
+                    f"First MMarkerEvent @{child_mevs[0][0]:#x} does not immediately follow count @{hdr_off + 16:#x}"
+                )
 
 
 def _reparse_track_rel_objs(blob: bytes, external_targets: dict[int, str]) -> list:

@@ -1128,6 +1128,30 @@ def test_song_structure_detection():
         # Verify INTRO (4 bars) was NOT merged with VERSE (8 bars)
         assert secs[0].end_bar <= 6, f"INTRO merged with VERSE! {secs[0]}"
 
+        # Single-track full-mix spectral & breakdown test (64 bars @ 120 BPM)
+        full_mix = os.path.join(tmp, "FullMix.wav")
+        _write_synthetic_sectioned_wav(
+            full_mix, sr, bar_sec,
+            [(0.28, 220.0)] * 8       # INTRO (low-mid)
+            + [(0.32, 330.0)] * 8     # VERSE
+            + [(0.45, 987.8)] * 16    # CHORUS (bright high energy)
+            + [(0.12, 164.8)] * 8     # BRIDGE (breakdown)
+            + [(0.32, 330.0)] * 8     # VERSE
+            + [(0.48, 1046.5)] * 12   # FINAL CHORUS
+            + [(0.18, 220.0)] * 4,    # OUTRO
+        )
+        secs_mix = detect_song_structure(
+            [{"wav_path": full_mix, "bus": "WOODWINDS BUS", "name": "FullMix"}],
+            bpm=120.0,
+        )
+        assert len(secs_mix) >= 4, f"Expected >= 4 sections on single full-mix, got {secs_mix}"
+        mix_labels = [s.label for s in secs_mix]
+        assert any(lbl in ("CHORUS", "FINAL CHORUS") for lbl in mix_labels), f"Missing CHORUS in {mix_labels}"
+        assert "BRIDGE" in mix_labels, f"Missing BRIDGE in {mix_labels}"
+        assert all(mix_labels[k] != mix_labels[k + 1] for k in range(len(mix_labels) - 1)), (
+            f"Duplicate adjacent labels in {mix_labels}"
+        )
+
     print("[PASS] test_song_structure_detection")
 
 
@@ -1241,6 +1265,32 @@ def test_nuendo_markers_and_clip_gain_binary():
         assert any(o[4] == "MMarkerTrackEvent" for o in objs1)
         assert any(o[4] == "MMarkerEvent" for o in objs1)
 
+        def _decode_nuendo_markers(arch_bytes, objs_list):
+            mtl_o = [o for o in objs_list if o[4] == "MTrackList"][0]
+            mt_o = [o for o in objs_list if o[4] == "MMarkerTrackEvent" and mtl_o[2] <= o[0] < mtl_o[3]][0]
+            mln_o = [o for o in objs_list if o[4] == "MListNode" and mt_o[2] <= o[0] < mt_o[3]][0]
+            slen = struct.unpack(">I", arch_bytes[mln_o[2] : mln_o[2] + 4])[0]
+            hdr_off = mln_o[2] + 4 + slen
+            assert arch_bytes[hdr_off + 4 : hdr_off + 12] == struct.pack(">d", 1.0)
+            ev_cnt = struct.unpack(">I", arch_bytes[hdr_off + 12 : hdr_off + 16])[0]
+            mevs = [o for o in objs_list if o[4] == "MMarkerEvent" and mln_o[2] <= o[0] < mln_o[3]]
+            assert ev_cnt == len(mevs)
+            decoded = []
+            for ev in mevs:
+                eb = arch_bytes[ev[2] : ev[3]]
+                eslen = struct.unpack(">I", eb[0:4])[0]
+                elabel = eb[4 : 4 + eslen].split(b"\x00", 1)[0].decode("utf-8")
+                eid = struct.unpack(">I", eb[4 + eslen : 8 + eslen])[0]
+                estart = struct.unpack(">d", eb[10 + eslen : 18 + eslen])[0]
+                decoded.append((elabel, eid, estart))
+            return decoded
+
+        dec1 = _decode_nuendo_markers(arch1, objs1)
+        assert len(dec1) == len(res["outputs"][0]["markers"])
+        for (lbl, mid, st), expected_m in zip(dec1, res["outputs"][0]["markers"]):
+            assert lbl == expected_m["label"]
+            assert abs(st - float(expected_m["start_sec"])) < 1e-4
+
         gs_res = apply_gain_staging_project(npr_path)
         gs_npr = gs_res["output_path"]
         assert os.path.isfile(gs_npr)
@@ -1248,6 +1298,9 @@ def test_nuendo_markers_and_clip_gain_binary():
         _, cs2 = cn.load_rif2_chunks(gs_npr)
         arch2 = cs2[cn._find_chunk_indices(cs2)[0]][3]
         cn.validate_nuendo_arch(arch2, expected_clips=3)
+        _, objs2, _ = cn.parse_arch_objects(arch2)
+        dec2 = _decode_nuendo_markers(arch2, objs2)
+        assert len(dec2) >= 1
 
         # Verify actual float32 linear clip gain in MAudioEvent
         _, objs2, _ = cn.parse_arch_objects(arch2)
