@@ -1,11 +1,10 @@
-import array
 import math
 import os
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from engine.core.classifier import classify_track
-from engine.dsp.silence import _parse_wav_header
+from engine.dsp.timeline import CANONICAL_SR, AudioRegion, bus_role, read_stem_canonical_bars
 
 SECTION_COLORS: dict[str, str] = {
     "INTRO": "#64748B",
@@ -59,189 +58,7 @@ def section_color_for(label: str) -> str:
 
 
 def _bus_role(bus_name: str, track_name: str) -> str:
-    b = (bus_name or "").upper()
-    if not b:
-        b = (classify_track(track_name, group_vocals=True) or "FX BUS").upper()
-    if "DRUM" in b or "PERC" in b:
-        return "drum"
-    if "BASS" in b:
-        return "bass"
-    if "VOCAL" in b:
-        return "vocal"
-    if "FX" in b:
-        return "fx"
-    return "harmony"
-
-
-def _decode_decimated_mono(
-    chunk: bytes,
-    afmt: int,
-    nch: int,
-    ba: int,
-    bps: int,
-    elem_stride: int,
-) -> list[float]:
-    usable = len(chunk) - (len(chunk) % ba)
-    if usable <= 0:
-        return []
-    if len(chunk) != usable:
-        chunk = chunk[:usable]
-    if afmt == 3 and bps == 32:
-        a = array.array("f")
-        a.frombytes(chunk)
-        return list(a[::elem_stride])
-    if afmt == 3 and bps == 64:
-        a = array.array("d")
-        a.frombytes(chunk)
-        return list(a[::elem_stride])
-    if afmt == 1 and bps == 16:
-        a = array.array("h")
-        a.frombytes(chunk)
-        inv = 1.0 / 32768.0
-        return [x * inv for x in a[::elem_stride]]
-    if afmt == 1 and bps == 32:
-        a = array.array("i")
-        a.frombytes(chunk)
-        inv = 1.0 / 2147483648.0
-        return [x * inv for x in a[::elem_stride]]
-    if afmt == 1 and bps == 24:
-        step = 3 * elem_stride
-        inv = 1.0 / 8388608.0
-        mv = memoryview(chunk)
-        return [
-            int.from_bytes(mv[idx : idx + 3], "little", signed=True) * inv
-            for idx in range(0, usable - 2, step)
-        ]
-    return []
-
-
-def _read_bar_decimated_mono(
-    f,
-    afmt: int,
-    nch: int,
-    sr: int,
-    ba: int,
-    bps: int,
-    data_off: int,
-    data_sz: int,
-    bar_sec: float,
-    target_sr: float = 6000.0,
-) -> tuple[list[float], list[list[float]]]:
-    """
-    Stream WAV in 1-bar chunks, decimated to ~target_sr mono.
-    Returns (bar_rms_db_list, bar_mono_samples_list).
-    """
-    total_frames = data_sz // ba
-    if total_frames <= 0 or bar_sec <= 0.0:
-        return [], []
-
-    frame_stride = max(1, int(round(sr / target_sr)))
-    elem_stride = frame_stride * nch
-    bar_frames = max(1, int(round(bar_sec * sr)))
-    n_bars = max(1, int(math.ceil(total_frames / float(bar_frames))))
-
-    bar_rms_db: list[float] = []
-    bar_samples: list[list[float]] = []
-
-    f.seek(data_off)
-    rem_bytes = data_sz
-
-    for _ in range(n_bars):
-        want_bytes = min(rem_bytes, bar_frames * ba)
-        if want_bytes <= 0:
-            break
-        chunk = f.read(want_bytes)
-        if not chunk:
-            break
-        rem_bytes -= len(chunk)
-        mono = _decode_decimated_mono(chunk, afmt, nch, ba, bps, elem_stride)
-        if not mono:
-            bar_rms_db.append(-100.0)
-            bar_samples.append([])
-            continue
-
-        sq_sum = 0.0
-        for x in mono:
-            sq_sum += x * x
-        rms = math.sqrt(sq_sum / len(mono))
-        db = 20.0 * math.log10(max(rms, 1e-6))
-        bar_rms_db.append(db)
-        bar_samples.append(mono)
-
-    return bar_rms_db, bar_samples
-
-
-def _read_timeline_bar_decimated_mono(
-    f,
-    afmt: int,
-    nch: int,
-    sr: int,
-    ba: int,
-    bps: int,
-    data_off: int,
-    data_sz: int,
-    bar_sec: float,
-    clip_spans: list[tuple[float, float, float]],
-    target_sr: float = 6000.0,
-) -> tuple[list[float], list[list[float]]]:
-    """
-    Read WAV according to actual timeline clip_spans [(start_sec, end_sec, offset_sec)],
-    returning bar-indexed decimated mono audio matching the DAW timeline.
-    """
-    total_frames = data_sz // ba
-    if total_frames <= 0 or bar_sec <= 0.0 or not clip_spans:
-        return [], []
-
-    max_end = max(float(e) for _, e, _ in clip_spans)
-    if max_end <= 0.0:
-        return [], []
-
-    frame_stride = max(1, int(round(sr / target_sr)))
-    elem_stride = frame_stride * nch
-    bar_dec_len = max(1, int(round((bar_sec * sr) / float(frame_stride))))
-    n_bars = max(1, int(math.ceil(max_end / bar_sec)))
-
-    bar_rms_db: list[float] = []
-    bar_samples: list[list[float]] = []
-
-    for b in range(n_bars):
-        b_s = b * bar_sec
-        b_e = (b + 1) * bar_sec
-        buf = [0.0] * bar_dec_len
-        has_audio = False
-
-        for cs, ce, coff in clip_spans:
-            ov_s = max(b_s, float(cs))
-            ov_e = min(b_e, float(ce))
-            if ov_e <= ov_s + 1e-5:
-                continue
-            src_s = float(coff) + (ov_s - float(cs))
-            src_e = float(coff) + (ov_e - float(cs))
-            sf0 = max(0, min(total_frames, int(round(src_s * sr))))
-            sf1 = max(sf0, min(total_frames, int(round(src_e * sr))))
-            if sf1 <= sf0:
-                continue
-            f.seek(data_off + sf0 * ba)
-            chunk = f.read((sf1 - sf0) * ba)
-            dec = _decode_decimated_mono(chunk, afmt, nch, ba, bps, elem_stride)
-            if not dec:
-                continue
-            dst_i = max(0, min(bar_dec_len - 1, int(round(((ov_s - b_s) / bar_sec) * bar_dec_len))))
-            copy_n = min(len(dec), bar_dec_len - dst_i)
-            for k in range(copy_n):
-                buf[dst_i + k] += dec[k]
-            has_audio = True
-
-        if not has_audio:
-            bar_rms_db.append(-100.0)
-            bar_samples.append([])
-        else:
-            sq_sum = sum(x * x for x in buf)
-            rms = math.sqrt(sq_sum / len(buf))
-            bar_rms_db.append(20.0 * math.log10(max(rms, 1e-6)))
-            bar_samples.append(buf)
-
-    return bar_rms_db, bar_samples
+    return bus_role(bus_name, track_name)
 
 
 # Precompute 4 octaves of MIDI note frequencies (C2..B5 = MIDI 36..83)
@@ -490,7 +307,7 @@ def detect_song_structure(
     if bar_sec <= 0.0:
         return []
 
-    # Normalize inputs into [{"wav_path", "bus", "name", "clip_spans"}]
+    # Normalize inputs into [{"wav_path", "bus", "name", "clip_spans", "regions"}]
     normalized_items: list[dict[str, Any]] = []
     seen_keys: set[tuple] = set()
     for it in wav_items:
@@ -499,12 +316,18 @@ def detect_song_structure(
             nm = os.path.splitext(os.path.basename(wp))[0]
             bs = classify_track(nm, group_vocals=True) or "FX BUS"
             spans: list[tuple[float, float, float]] = []
+            regs: list[AudioRegion] = []
         elif isinstance(it, dict):
             wp = str(it.get("wav_path") or it.get("path") or "")
             nm = str(it.get("name") or os.path.splitext(os.path.basename(wp))[0])
             bs = str(it.get("bus") or "")
             raw_spans = it.get("clip_spans") or []
             spans = [(float(s), float(e), float(o)) for s, e, o in raw_spans if float(e) > float(s)]
+            raw_regs = it.get("regions") or []
+            regs = list(raw_regs) if raw_regs else [
+                AudioRegion(wav_path=wp, start_sec=s, end_sec=e, source_offset_sec=o)
+                for s, e, o in spans
+            ]
         else:
             continue
         if not wp or not os.path.isfile(wp):
@@ -514,42 +337,25 @@ def detect_song_structure(
         if dedup_k in seen_keys:
             continue
         seen_keys.add(dedup_k)
-        normalized_items.append({"wav_path": wp, "bus": bs, "name": nm, "clip_spans": spans})
+        normalized_items.append({"wav_path": wp, "bus": bs, "name": nm, "clip_spans": spans, "regions": regs})
 
     if not normalized_items:
         return []
 
-    target_sr = 8000.0 if len(normalized_items) <= 4 else (5000.0 if len(normalized_items) <= 12 else 3600.0)
+    eff_sr_ref = float(CANONICAL_SR)
     stem_bars_db: list[list[float]] = []
     stem_core_db: list[list[float]] = []
     stem_roles: list[str] = []
     mix_bars: list[list[float]] = []
-    eff_sr_ref = target_sr
     max_bars = 0
 
-    from engine.dsp.audio_convert import ensure_readable_wav
-
     for item in normalized_items:
-        resolved_path = ensure_readable_wav(item["wav_path"]) or item["wav_path"]
-        try:
-            with open(resolved_path, "rb") as f:
-                parsed = _parse_wav_header(f)
-                if parsed is None:
-                    continue
-                afmt, nch, sr, ba, bps, data_off, data_sz = parsed
-                stride = max(1, int(round(sr / target_sr)))
-                eff_sr_ref = sr / float(stride)
-                if item["clip_spans"]:
-                    b_db, b_samp = _read_timeline_bar_decimated_mono(
-                        f, afmt, nch, sr, ba, bps, data_off, data_sz, bar_sec, item["clip_spans"], target_sr=target_sr
-                    )
-                else:
-                    b_db, b_samp = _read_bar_decimated_mono(
-                        f, afmt, nch, sr, ba, bps, data_off, data_sz, bar_sec, target_sr=target_sr
-                    )
-        except OSError:
-            continue
-
+        b_db, b_samp, _meta = read_stem_canonical_bars(
+            item["wav_path"],
+            bar_sec,
+            regions=item["regions"] or None,
+            canonical_sr=CANONICAL_SR,
+        )
         if not b_db:
             continue
         stem_bars_db.append(b_db)

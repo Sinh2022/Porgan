@@ -180,6 +180,85 @@ def _parse_item_meta(item_lines: list[str], project_path: str) -> tuple[str, Opt
     return stem, wav_path, pos_sec, soffs_sec
 
 
+def _extract_rpp_track_regions(block: list[str], project_path: str) -> list[dict]:
+    """Extract all non-muted <ITEM> regions from a REAPER <TRACK> block."""
+    from engine.dsp.timeline import AudioRegion
+
+    tname = _get_rpp_track_name(block)
+    for ln in block:
+        s = ln.strip()
+        if s.startswith("MUTESOLO "):
+            parts = s.split()
+            if len(parts) >= 2 and parts[1] == "1":
+                return []
+            break
+
+    by_wav: dict[str, dict] = {}
+    for _, _, ilines in _extract_rpp_items(block):
+        stem, wp, pos_s, soffs_s = _parse_item_meta(ilines, project_path)
+        if not wp:
+            continue
+        length_s = 0.0
+        playrate = 1.0
+        gain_lin = 1.0
+        is_muted = False
+        for ln in ilines:
+            s = ln.strip()
+            if s.startswith("LENGTH "):
+                try:
+                    length_s = float(s.split()[1])
+                except (IndexError, ValueError):
+                    pass
+            elif s.startswith("PLAYRATE "):
+                try:
+                    playrate = float(s.split()[1])
+                except (IndexError, ValueError):
+                    pass
+            elif s.startswith("VOLPAN "):
+                try:
+                    gain_lin = max(0.0, float(s.split()[1]))
+                except (IndexError, ValueError):
+                    pass
+            elif s.startswith("MUTE "):
+                parts = s.split()
+                if len(parts) >= 2 and parts[1] == "1":
+                    is_muted = True
+        if is_muted or length_s <= 0.01:
+            continue
+        st_s = max(0.0, pos_s)
+        en_s = st_s + length_s
+        off_s = max(0.0, soffs_s)
+        norm_w = os.path.normcase(os.path.abspath(wp))
+        entry = by_wav.setdefault(norm_w, {
+            "track_name": tname or stem,
+            "wav_path": wp,
+            "spans": [],
+            "regions": [],
+        })
+        entry["spans"].append((st_s, en_s, off_s))
+        entry["regions"].append(
+            AudioRegion(
+                wav_path=wp,
+                start_sec=st_s,
+                end_sec=en_s,
+                source_offset_sec=off_s,
+                gain_linear=gain_lin,
+                stretch_ratio=playrate if playrate > 0.05 else 1.0,
+            )
+        )
+    return list(by_wav.values())
+
+
+def extract_reaper_track_clips(in_path: str) -> list[dict]:
+    with open(in_path, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    _, tracks, _ = _split_rpp_tracks(lines)
+    out: list[dict] = []
+    for blk in tracks:
+        out.extend(_extract_rpp_track_regions(blk, in_path))
+    return out
+
+
 def _strip_item_color(block: list[str]) -> list[str]:
     out = []
     depth = 0
@@ -434,11 +513,14 @@ def organize_reaper(
     elif detect_markers and all_wavs:
         wav_items_rpp = []
         for bname, (_, tname, blk) in all_grouped:
-            for _, _, ilines in _extract_rpp_items(blk):
-                _, wp, _, _ = _parse_item_meta(ilines, in_path)
-                if wp:
-                    wav_items_rpp.append({"wav_path": wp, "bus": bname, "name": tname})
-                    break
+            for reg_entry in _extract_rpp_track_regions(blk, in_path):
+                wav_items_rpp.append({
+                    "wav_path": reg_entry["wav_path"],
+                    "bus": bname,
+                    "name": tname,
+                    "clip_spans": reg_entry["spans"],
+                    "regions": reg_entry["regions"],
+                })
         if wav_items_rpp:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_rpp, bpm, ts_num, ts_den)]
 

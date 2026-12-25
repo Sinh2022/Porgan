@@ -46,7 +46,103 @@ def _build_track_clip_lookup(root: ET.Element) -> dict[str, tuple[ET.Element, li
         if clips_el is not None:
             clips = [c for c in clips_el if c.tag == "Clip"]
             out[tid] = (clips_el, clips)
+    for clips_el in arr.iter("Clips"):
+        tid = clips_el.attrib.get("track")
+        if tid and tid not in out:
+            clips = [c for c in clips_el if c.tag == "Clip"]
+            out[tid] = (clips_el, clips)
     return out
+
+
+def _extract_dawproject_regions(
+    root: ET.Element,
+    project_path: str,
+    zip_entries: dict[str, bytes],
+    tmp_dir: str,
+    bpm: float,
+    group_vocals: bool = True,
+) -> list[dict]:
+    """Extract all non-disabled <Clip> regions across all tracks in <Arrangement>."""
+    from engine.dsp.timeline import AudioRegion
+
+    arr_el = root.find("Arrangement")
+    time_unit = (arr_el.attrib.get("timeUnit") or "seconds").lower() if arr_el is not None else "seconds"
+    unit_to_sec = (60.0 / max(20.0, float(bpm))) if time_unit == "beats" else 1.0
+
+    track_meta: dict[str, str] = {}
+    for tr in root.findall(".//Structure//Track"):
+        tid = tr.attrib.get("id", "")
+        if tid:
+            track_meta[tid] = tr.attrib.get("name") or tid
+
+    clip_lookup = _build_track_clip_lookup(root)
+    out: list[dict] = []
+    for tid, (_clips_el, clips) in clip_lookup.items():
+        by_wav: dict[str, dict] = {}
+        tname = track_meta.get(tid, "")
+        for c in clips:
+            if str(c.attrib.get("enable", "true")).lower() == "false":
+                continue
+            stem, wp = _get_clip_stem_and_path(c, project_path, zip_entries, tmp_dir)
+            if not wp:
+                continue
+            try:
+                t_val = float(c.attrib.get("time", "0") or "0") * unit_to_sec
+                dur_val = float(c.attrib.get("duration", "0") or "0") * unit_to_sec
+                p_start = float(c.attrib.get("playStart", "0") or "0") * unit_to_sec
+            except ValueError:
+                continue
+            if dur_val <= 0.01:
+                continue
+            aud_el = c.find("Audio")
+            gain_lin = 1.0
+            if aud_el is not None and aud_el.attrib.get("gain"):
+                try:
+                    gain_lin = max(0.0, float(aud_el.attrib["gain"]))
+                except ValueError:
+                    gain_lin = 1.0
+            elif c.attrib.get("gain"):
+                try:
+                    gain_lin = max(0.0, float(c.attrib["gain"]))
+                except ValueError:
+                    gain_lin = 1.0
+
+            st_s = max(0.0, t_val)
+            en_s = st_s + dur_val
+            off_s = max(0.0, p_start)
+            norm_w = os.path.normcase(os.path.abspath(wp))
+            nm = tname or stem or os.path.splitext(os.path.basename(wp))[0]
+            entry = by_wav.setdefault(norm_w, {
+                "track_name": nm,
+                "bus": classify_track(nm, group_vocals=group_vocals) or "FX BUS",
+                "wav_path": wp,
+                "spans": [],
+                "regions": [],
+            })
+            entry["spans"].append((st_s, en_s, off_s))
+            entry["regions"].append(
+                AudioRegion(
+                    wav_path=wp,
+                    start_sec=st_s,
+                    end_sec=en_s,
+                    source_offset_sec=off_s,
+                    gain_linear=gain_lin,
+                )
+            )
+        out.extend(by_wav.values())
+    return out
+
+
+def extract_dawproject_track_clips(in_path: str) -> list[dict]:
+    with zipfile.ZipFile(in_path, "r") as zin:
+        if "project.xml" not in zin.namelist():
+            return []
+        root = ET.fromstring(zin.read("project.xml"))
+        zip_map = {nm: zin.read(nm) for nm in zin.namelist() if nm != "project.xml"}
+    tempo_el = root.find("Transport/Tempo")
+    bpm = float(tempo_el.attrib.get("value", "120")) if tempo_el is not None else 120.0
+    # Only extract external file paths (zip-embedded wavs are extracted on-demand by callers with tmp_dir)
+    return _extract_dawproject_regions(root, in_path, zip_map, tempfile.gettempdir(), bpm)
 
 
 def _get_clip_stem_and_path(clip_el: ET.Element, project_path: str, zip_entries: dict[str, bytes], tmp_dir: str) -> tuple[str, Optional[str]]:
@@ -345,14 +441,16 @@ def organize_dawproject(
         markers_list = list(markers_override)
     elif detect_markers and clip_lookup:
         with tempfile.TemporaryDirectory() as tmp_m_dir:
-            wav_items_dp = []
-            for tid, (clips_el, clips) in clip_lookup.items():
-                if not clips:
-                    continue
-                _, wp = _get_clip_stem_and_path(clips[0], in_path, zip_map, tmp_m_dir)
-                if wp:
-                    nm = clips[0].attrib.get("name") or os.path.splitext(os.path.basename(wp))[0]
-                    wav_items_dp.append({"wav_path": wp, "bus": classify_track(nm, group_vocals=group_vocals) or "FX BUS", "name": nm})
+            wav_items_dp = [
+                {
+                    "wav_path": r["wav_path"],
+                    "bus": r["bus"],
+                    "name": r["track_name"],
+                    "clip_spans": r["spans"],
+                    "regions": r["regions"],
+                }
+                for r in _extract_dawproject_regions(root, in_path, zip_map, tmp_m_dir, bpm, group_vocals=group_vocals)
+            ]
             if wav_items_dp:
                 markers_list = [s.to_dict() for s in detect_song_structure(wav_items_dp, bpm, ts_num, ts_den)]
 

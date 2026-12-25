@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import struct
@@ -1015,3 +1016,92 @@ def apply_gain_staging_flstudio(
         "native_clip_gain_supported": False,
         "note": note,
     }
+
+
+def extract_flp_track_clips(in_path: str, bpm_override: Optional[float] = None) -> tuple[list[dict], str]:
+    """
+    Extract audio clip timeline spans from FL Studio Playlist (_EV_PLAYLIST_ITEMS).
+    Returns (extracted_tracks, arrangement_mode) where arrangement_mode is
+    "timeline" if playlist audio clip placements were resolved, else "source_audio_only".
+    """
+    from engine.dsp.timeline import AudioRegion
+
+    with open(in_path, "rb") as f:
+        header, events = _parse_flp_events(f.read())
+    ppq = struct.unpack("<H", header[12:14])[0] if len(header) >= 14 else 96
+    bpm_raw = next((struct.unpack("<I", pl)[0] for eid, pl in events if eid == _EV_BPM and len(pl) == 4), None)
+    bpm = float(bpm_override) if (bpm_override and bpm_override > 0) else ((bpm_raw / 1000.0) if (bpm_raw and bpm_raw > 0) else 130.0)
+    sec_per_tick = 60.0 / max(1.0, bpm * max(1, ppq))
+
+    channels = _extract_channels(events)
+    arrs = _find_arrangements(events)
+    by_wav: dict[str, dict] = {}
+    has_playlist_clips = False
+
+    for arr in arrs:
+        pl_bytes = events[arr["idx_233"]][1]
+        stride = 80
+        n_rec = len(pl_bytes) // stride
+        for r in range(n_rec):
+            rec = pl_bytes[r * stride : (r + 1) * stride]
+            pos_ticks = struct.unpack_from("<I", rec, 0)[0]
+            pat_base = struct.unpack_from("<H", rec, 4)[0]
+            item_idx = struct.unpack_from("<H", rec, 6)[0]
+            len_ticks = struct.unpack_from("<I", rec, 8)[0]
+            so_ms = struct.unpack_from("<f", rec, 24)[0]
+            if item_idx > pat_base or item_idx >= len(channels):
+                continue
+            ch = channels[item_idx]
+            if ch.get("type") != 4:
+                continue
+            wp = _resolve_fl_sample_path(ch.get("sample_path", ""), in_path)
+            if not wp:
+                continue
+            st_s = max(0.0, pos_ticks * sec_per_tick)
+            dur_s = len_ticks * sec_per_tick
+            if dur_s <= 0.01:
+                meta = read_wav_metadata(wp)
+                dur_s = float(meta["duration"]) if meta else 0.0
+            if dur_s <= 0.01:
+                continue
+            off_s = max(0.0, (so_ms / 1000.0) if math.isfinite(so_ms) and so_ms > 0.0 else 0.0)
+            norm_w = os.path.normcase(os.path.abspath(wp))
+            nm = ch.get("name") or os.path.splitext(os.path.basename(wp))[0]
+            entry = by_wav.setdefault(norm_w, {
+                "track_name": nm,
+                "wav_path": wp,
+                "spans": [],
+                "regions": [],
+            })
+            entry["spans"].append((st_s, st_s + dur_s, off_s))
+            entry["regions"].append(
+                AudioRegion(
+                    wav_path=wp,
+                    start_sec=st_s,
+                    end_sec=st_s + dur_s,
+                    source_offset_sec=off_s,
+                )
+            )
+            has_playlist_clips = True
+
+    if has_playlist_clips:
+        return list(by_wav.values()), "timeline"
+
+    # Fallback: source channel WAVs without playlist arrangement placement
+    fallback: list[dict] = []
+    seen: set[str] = set()
+    for ch in channels:
+        wp = _resolve_fl_sample_path(ch.get("sample_path", ""), in_path)
+        if not wp:
+            continue
+        norm_w = os.path.normcase(os.path.abspath(wp))
+        if norm_w in seen:
+            continue
+        seen.add(norm_w)
+        fallback.append({
+            "track_name": ch.get("name") or os.path.splitext(os.path.basename(wp))[0],
+            "wav_path": wp,
+            "spans": [],
+            "regions": [],
+        })
+    return fallback, "source_audio_only"

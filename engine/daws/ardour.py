@@ -62,6 +62,73 @@ def _resolve_ardour_source(src_name: str, project_path: str) -> Optional[str]:
     return None
 
 
+def _extract_ardour_playlist_regions(
+    pl_el: ET.Element,
+    sources_map: dict[str, str],
+    project_path: str,
+    sr: int,
+    track_name: str,
+) -> list[dict]:
+    from engine.dsp.timeline import AudioRegion
+
+    by_wav: dict[str, dict] = {}
+    fsr = float(max(1, sr))
+    for c in pl_el:
+        if c.tag != "Region" or str(c.attrib.get("muted", "0")) == "1":
+            continue
+        sid = c.attrib.get("source-0") or c.attrib.get("master-source-0") or ""
+        wp = _resolve_ardour_source(sources_map.get(sid, ""), project_path)
+        if not wp:
+            continue
+        try:
+            pos_s = max(0.0, float(c.attrib.get("position", "0") or "0") / fsr)
+            len_s = float(c.attrib.get("length", "0") or "0") / fsr
+            off_s = max(0.0, float(c.attrib.get("start", "0") or "0") / fsr)
+            gain_lin = max(0.0, float(c.attrib.get("scale-amplitude", "1") or "1"))
+        except ValueError:
+            continue
+        if len_s <= 0.01:
+            continue
+        norm_w = os.path.normcase(os.path.abspath(wp))
+        entry = by_wav.setdefault(norm_w, {
+            "track_name": track_name or c.attrib.get("name", ""),
+            "wav_path": wp,
+            "spans": [],
+            "regions": [],
+        })
+        entry["spans"].append((pos_s, pos_s + len_s, off_s))
+        entry["regions"].append(
+            AudioRegion(
+                wav_path=wp,
+                start_sec=pos_s,
+                end_sec=pos_s + len_s,
+                source_offset_sec=off_s,
+                gain_linear=gain_lin,
+            )
+        )
+    return list(by_wav.values())
+
+
+def extract_ardour_track_clips(in_path: str) -> list[dict]:
+    tree = ET.parse(in_path)
+    root = tree.getroot()
+    sr = int(float(root.attrib.get("sample-rate", "48000") or "48000"))
+    sources_map = {
+        s.attrib.get("id", ""): s.attrib.get("name", "")
+        for s in root.findall("./Sources/Source")
+    }
+    pl_by_id = {pl.attrib.get("id", ""): pl for pl in root.findall("./Playlists/Playlist") if pl.attrib.get("id")}
+    pl_by_name = {pl.attrib.get("name", ""): pl for pl in root.findall("./Playlists/Playlist") if pl.attrib.get("name")}
+    out: list[dict] = []
+    for r_el in root.findall(".//Routes/Route"):
+        rname = r_el.attrib.get("name", "")
+        pid = r_el.attrib.get("playlist-id") or ""
+        pl_el = pl_by_id.get(pid) or pl_by_name.get(rname)
+        if pl_el is not None:
+            out.extend(_extract_ardour_playlist_regions(pl_el, sources_map, in_path, sr, rname))
+    return out
+
+
 def _inject_ardour_markers(root: ET.Element, markers: list[dict], sr: int, next_id: int) -> int:
     locs_el = root.find("Locations")
     if locs_el is None:
@@ -340,13 +407,14 @@ def organize_ardour(
         for bname, (_, rname, r_el) in all_grouped:
             pl_el = _find_route_playlist(r_el)
             if pl_el is not None:
-                for c in pl_el:
-                    if c.tag == "Region":
-                        sid = c.attrib.get("source-0") or c.attrib.get("master-source-0") or ""
-                        wp = _resolve_ardour_source(sources_map.get(sid, ""), in_path)
-                        if wp:
-                            wav_items_ard.append({"wav_path": wp, "bus": bname, "name": rname})
-                            break
+                for reg_entry in _extract_ardour_playlist_regions(pl_el, sources_map, in_path, sr, rname):
+                    wav_items_ard.append({
+                        "wav_path": reg_entry["wav_path"],
+                        "bus": bname,
+                        "name": rname,
+                        "clip_spans": reg_entry["spans"],
+                        "regions": reg_entry["regions"],
+                    })
         if wav_items_ard:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_ard, bpm, ts_num, ts_den)]
 

@@ -259,20 +259,31 @@ def main():
             ts_num = int(req.get("time_sig_num") or 4)
             ts_den = int(req.get("time_sig_den") or 4)
             items = req.get("tracks") or req.get("wav_paths") or []
+            arrangement_mode = "aligned_stems"
+            warnings_out: list[str] = []
             if req.get("project_path"):
+                from engine.dsp.timeline import extract_project_timeline
+
                 with bus_override_scope(None, custom_buses=req.get("custom_buses")):
-                    insp = inspect_daw_project(req["project_path"], group_vocals=True)
-                bpm_val = float(insp.get("bpm") or bpm_val)
-                ts_parts = str(insp.get("time_sig") or "4/4").split("/")
-                ts_num = int(ts_parts[0]) if ts_parts[0].isdigit() else 4
-                ts_den = int(ts_parts[1]) if len(ts_parts) > 1 and ts_parts[1].isdigit() else 4
-                items = [
-                    {"wav_path": t["wav_path"], "bus": t.get("bus") or "FX BUS", "name": t["name"]}
-                    for t in insp.get("tracks", [])
-                    if t.get("wav_path")
-                ]
+                    tl_info = extract_project_timeline(req["project_path"], group_vocals=True)
+                bpm_val = float(tl_info.get("bpm") or bpm_val)
+                ts_num = int(tl_info.get("time_sig_num") or ts_num)
+                ts_den = int(tl_info.get("time_sig_den") or ts_den)
+                items = tl_info.get("stems") or []
+                arrangement_mode = str(tl_info.get("arrangement_mode") or "source_audio_only")
+                warnings_out = list(tl_info.get("warnings") or [])
             sections = [s.to_dict() for s in detect_song_structure(items, bpm_val, ts_num, ts_den)]
-            _emit({"type": "result", "ok": True, "data": {"sections": sections, "bpm": bpm_val, "time_sig": f"{ts_num}/{ts_den}"}})
+            _emit({
+                "type": "result",
+                "ok": True,
+                "data": {
+                    "sections": sections,
+                    "bpm": bpm_val,
+                    "time_sig": f"{ts_num}/{ts_den}",
+                    "arrangement_mode": arrangement_mode,
+                    "warnings": warnings_out,
+                },
+            })
             return
 
         if args.command == "analyze-gainstage":

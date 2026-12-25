@@ -2078,6 +2078,256 @@ def test_nuendo_multilane_automation_and_ppool_pointers():
     print("[PASS] test_nuendo_multilane_automation_and_ppool_pointers")
 
 
+def test_p0_audio_decoding_and_resampling():
+    import wave
+    from engine.dsp.timeline import (
+        CANONICAL_SR,
+        decode_wav_channels,
+        downmix_channels_energy_preserving,
+        read_stem_canonical_bars,
+        resample_to_canonical,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # 1. Mono 16-bit, 24-bit, 32-bit float decoding + L-only vs R-only vs out-of-phase stereo
+        def _mk_stereo_wav(path: str, sr: int, amp_l: float, amp_r: float, bps: int = 16, float_fmt: bool = False):
+            dur = 4.0
+            n = int(sr * dur)
+            if float_fmt:
+                import array as _arr
+                a = _arr.array("f")
+                for i in range(n):
+                    s = math.sin(2.0 * math.pi * 440.0 * i / sr)
+                    a.append(amp_l * s)
+                    a.append(amp_r * s)
+                raw = a.tobytes()
+                hdr = struct.pack(
+                    "<4sI4s4sIHHIIHH4sI",
+                    b"RIFF", 36 + len(raw), b"WAVE", b"fmt ", 16, 3, 2, sr, sr * 8, 8, 32, b"data", len(raw),
+                )
+                with open(path, "wb") as wf:
+                    wf.write(hdr + raw)
+            elif bps == 24:
+                raw = bytearray()
+                for i in range(n):
+                    s = math.sin(2.0 * math.pi * 440.0 * i / sr)
+                    for amp in (amp_l, amp_r):
+                        v = int(max(-8388607, min(8388607, round(amp * s * 8388607.0))))
+                        raw.extend(v.to_bytes(3, "little", signed=True))
+                with wave.open(path, "wb") as wf:
+                    wf.setnchannels(2)
+                    wf.setsampwidth(3)
+                    wf.setframerate(sr)
+                    wf.writeframes(bytes(raw))
+            else:
+                raw = bytearray()
+                for i in range(n):
+                    s = math.sin(2.0 * math.pi * 440.0 * i / sr)
+                    for amp in (amp_l, amp_r):
+                        v = int(max(-32767, min(32767, round(amp * s * 32767.0))))
+                        raw.extend(struct.pack("<h", v))
+                with wave.open(path, "wb") as wf:
+                    wf.setnchannels(2)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    wf.writeframes(bytes(raw))
+
+        p_l = os.path.join(tmp, "L_only.wav")
+        p_r = os.path.join(tmp, "R_only.wav")
+        p_oop = os.path.join(tmp, "OOP.wav")
+        p_24 = os.path.join(tmp, "S24.wav")
+        p_f32 = os.path.join(tmp, "F32.wav")
+        _mk_stereo_wav(p_l, 48000, 0.5, 0.0)
+        _mk_stereo_wav(p_r, 48000, 0.0, 0.5)
+        _mk_stereo_wav(p_oop, 48000, 0.5, -0.5)
+        _mk_stereo_wav(p_24, 44100, 0.5, 0.5, bps=24)
+        _mk_stereo_wav(p_f32, 96000, 0.5, 0.5, float_fmt=True)
+
+        db_l, samp_l, _ = read_stem_canonical_bars(p_l, 2.0)
+        db_r, samp_r, _ = read_stem_canonical_bars(p_r, 2.0)
+        db_oop, samp_oop, meta_oop = read_stem_canonical_bars(p_oop, 2.0)
+        db_24, samp_24, _ = read_stem_canonical_bars(p_24, 2.0)
+        db_f32, samp_f32, _ = read_stem_canonical_bars(p_f32, 2.0)
+
+        # L-only and R-only must match identically!
+        assert abs(db_l[0] - db_r[0]) < 0.01, f"L vs R mismatch: {db_l[0]} vs {db_r[0]}"
+        assert db_l[0] > -20.0 and db_r[0] > -20.0
+        # Out-of-phase stereo (0.5, -0.5) must match in-phase stereo (0.5, 0.5) RMS, NOT cancel to silence
+        assert meta_oop["phase_cancelled"] is True
+        assert abs(db_oop[0] - db_24[0]) < 0.5, f"Out-of-phase cancelled: {db_oop[0]} vs {db_24[0]}"
+        # Mixed SR (44.1k, 48k, 96k) must all yield exact canonical bar length
+        exp_len = int(round(2.0 * CANONICAL_SR))
+        assert len(samp_l[0]) == exp_len
+        assert len(samp_24[0]) == exp_len
+        assert len(samp_f32[0]) == exp_len
+
+        # 2. 5.1 surround channel downmix must preserve energy & not drop channels 2..5
+        ch_51 = [[0.0] * 1000 for _ in range(6)]
+        ch_51[4] = [0.5 * math.sin(2.0 * math.pi * 440.0 * i / 8000) for i in range(1000)]
+        mono_51, rms_51, _ = downmix_channels_energy_preserving(ch_51)
+        assert rms_51 > 0.1 and sum(x * x for x in mono_51) > 1.0
+
+        # 3. Anti-aliasing test: 12 kHz tone at 48 kHz resampled to 8 kHz must attenuate >= 35 dB
+        sr_hi = 48000
+        sig_12k = [math.sin(2.0 * math.pi * 12000.0 * i / sr_hi) for i in range(sr_hi)]
+        resamp_12k = resample_to_canonical(sig_12k, sr_hi, CANONICAL_SR)
+        rms_in = math.sqrt(sum(x * x for x in sig_12k) / len(sig_12k))
+        rms_out = math.sqrt(sum(x * x for x in resamp_12k) / len(resamp_12k))
+        atten_db = 20.0 * math.log10(max(rms_out, 1e-12) / rms_in)
+        assert atten_db <= -35.0, f"Anti-aliasing attenuation insufficient: {atten_db:.2f} dB"
+
+        # 4. Corrupt / empty WAV graceful skip
+        corrupt_p = os.path.join(tmp, "corrupt.wav")
+        with open(corrupt_p, "wb") as wf:
+            wf.write(b"NOT_A_WAV")
+        db_bad, _, meta_bad = read_stem_canonical_bars(corrupt_p, 2.0)
+        assert db_bad == [] and meta_bad["warnings"]
+
+    print("[PASS] test_p0_audio_decoding_and_resampling")
+
+
+def test_p0_daw_adapter_timelines():
+    import gzip
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from engine.dsp.timeline import extract_project_timeline
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wav_a = os.path.join(tmp, "Guitar.wav")
+        _write_synthetic_sectioned_wav(wav_a, 8000, 2.0, [(0.3, 330.0)] * 8)
+
+        # 1. REAPER .rpp with 2 non-muted clips + 1 muted clip on same track
+        rpp_p = os.path.join(tmp, "test.rpp")
+        with open(rpp_p, "w", encoding="utf-8") as f:
+            f.write(f'''<REAPER_PROJECT 0.1 "7.0"
+  TEMPO 120 4 4
+  <TRACK {{11111111-1111-1111-1111-111111111111}}
+    NAME "Guitar"
+    MUTESOLO 0 0 0
+    <ITEM
+      POSITION 0.0
+      LENGTH 8.0
+      SOFFS 0.0
+      NAME "Guitar"
+      <SOURCE WAVE
+        FILE "{wav_a}"
+      >
+    >
+    <ITEM
+      POSITION 16.0
+      LENGTH 8.0
+      SOFFS 4.0
+      NAME "Guitar"
+      <SOURCE WAVE
+        FILE "{wav_a}"
+      >
+    >
+    <ITEM
+      POSITION 32.0
+      LENGTH 8.0
+      MUTE 1
+      NAME "Guitar Muted"
+      <SOURCE WAVE
+        FILE "{wav_a}"
+      >
+    >
+  >
+>
+''')
+        tl_rpp = extract_project_timeline(rpp_p)
+        assert tl_rpp["arrangement_mode"] == "timeline"
+        assert len(tl_rpp["stems"]) == 1
+        assert len(tl_rpp["stems"][0]["clip_spans"]) == 2, f"Expected 2 non-muted clips, got {tl_rpp['stems'][0]}"
+
+        # 2. Ableton .als with 2 AudioClips + 1 Disabled AudioClip
+        als_p = os.path.join(tmp, "test.als")
+        als_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+<Ableton MajorVersion="5" MinorVersion="11.0">
+  <LiveSet>
+    <MasterTrack><DeviceChain><Mixer><Tempo><Manual Value="120"/></Tempo></Mixer></DeviceChain></MasterTrack>
+    <Tracks>
+      <AudioTrack Id="10">
+        <Name><EffectiveName Value="Guitar"/><UserName Value="Guitar"/></Name>
+        <DeviceChain>
+          <Mixer><Speaker><Manual Value="true"/></Speaker></Mixer>
+          <MainSequencer><Sample><ArrangerAutomation><Events>
+            <AudioClip Id="11" Time="0"><CurrentStart Value="0"/><CurrentEnd Value="16"/><Loop><StartRelative Value="0"/></Loop><SampleRef><FileRef><Path Value="{wav_a}"/></FileRef></SampleRef></AudioClip>
+            <AudioClip Id="12" Time="32"><CurrentStart Value="32"/><CurrentEnd Value="48"/><Loop><StartRelative Value="4"/></Loop><SampleRef><FileRef><Path Value="{wav_a}"/></FileRef></SampleRef></AudioClip>
+            <AudioClip Id="13" Time="64"><Disabled Value="true"/><CurrentStart Value="64"/><CurrentEnd Value="80"/><SampleRef><FileRef><Path Value="{wav_a}"/></FileRef></SampleRef></AudioClip>
+          </Events></ArrangerAutomation></Sample></MainSequencer>
+        </DeviceChain>
+      </AudioTrack>
+    </Tracks>
+  </LiveSet>
+</Ableton>'''
+        with gzip.open(als_p, "wb") as gf:
+            gf.write(als_xml.encode("utf-8"))
+        tl_als = extract_project_timeline(als_p)
+        assert tl_als["arrangement_mode"] == "timeline"
+        assert len(tl_als["stems"][0]["clip_spans"]) == 2
+
+        # 3. DAWproject with 2 Clips in Arrangement (verifying clips[0]-only bug is fixed!)
+        dp_p = os.path.join(tmp, "test.dawproject")
+        dp_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0">
+  <Transport><Tempo value="120" unit="bpm"/></Transport>
+  <Structure>
+    <Track id="tr1" name="Guitar" contentType="audio"><Channel id="ch1" role="regular"/></Track>
+  </Structure>
+  <Arrangement timeUnit="seconds">
+    <Lanes track="tr1">
+      <Clips>
+        <Clip id="c1" time="0.0" duration="8.0" playStart="0.0"><Audio><File path="{wav_a}"/></Audio></Clip>
+        <Clip id="c2" time="16.0" duration="8.0" playStart="4.0"><Audio><File path="{wav_a}"/></Audio></Clip>
+      </Clips>
+    </Lanes>
+  </Arrangement>
+</Project>'''
+        with zipfile.ZipFile(dp_p, "w") as zf:
+            zf.writestr("project.xml", dp_xml)
+        tl_dp = extract_project_timeline(dp_p)
+        assert tl_dp["arrangement_mode"] == "timeline"
+        assert len(tl_dp["stems"][0]["clip_spans"]) == 2
+
+        # 4. Tracktion Waveform .tracktionedit with 2 AUDIOCLIPs
+        wf_p = os.path.join(tmp, "test.tracktionedit")
+        wf_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+<EDIT>
+  <TEMPOSEQUENCE><TEMPO startBeat="0.0" bpm="120"/></TEMPOSEQUENCE>
+  <TRACK id="1" name="Guitar">
+    <AUDIOCLIP id="2" source="{wav_a}" start="0.0" length="8.0" offset="0.0"/>
+    <AUDIOCLIP id="3" source="{wav_a}" start="16.0" length="8.0" offset="4.0"/>
+  </TRACK>
+</EDIT>'''
+        with open(wf_p, "w", encoding="utf-8") as f:
+            f.write(wf_xml)
+        tl_wf = extract_project_timeline(wf_p)
+        assert tl_wf["arrangement_mode"] == "timeline"
+        assert len(tl_wf["stems"][0]["clip_spans"]) == 2
+
+        # 5. Ardour .ardour with 2 Regions
+        ard_p = os.path.join(tmp, "test.ardour")
+        ard_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+<Session sample-rate="8000">
+  <TempoMap><Tempo beats-per-minute="120" note-type="4"/></TempoMap>
+  <Sources><Source id="1" name="{wav_a}"/></Sources>
+  <Playlists>
+    <Playlist id="10" name="Guitar">
+      <Region id="11" source-0="1" position="0" length="64000" start="0"/>
+      <Region id="12" source-0="1" position="128000" length="64000" start="32000"/>
+    </Playlist>
+  </Playlists>
+  <Routes><Route id="20" name="Guitar" playlist-id="10"/></Routes>
+</Session>'''
+        with open(ard_p, "w", encoding="utf-8") as f:
+            f.write(ard_xml)
+        tl_ard = extract_project_timeline(ard_p)
+        assert tl_ard["arrangement_mode"] == "timeline"
+        assert len(tl_ard["stems"][0]["clip_spans"]) == 2
+
+    print("[PASS] test_p0_daw_adapter_timelines")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -2105,4 +2355,6 @@ if __name__ == "__main__":
     test_native_daw_templates()
     test_audio_format_conversion()
     test_nuendo_multilane_automation_and_ppool_pointers()
-    print("\nALL 26 TESTS PASSED!")
+    test_p0_audio_decoding_and_resampling()
+    test_p0_daw_adapter_timelines()
+    print("\nALL 28 TESTS PASSED!")

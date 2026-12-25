@@ -53,6 +53,59 @@ def _resolve_wf_source(src: str, project_path: str) -> Optional[str]:
     return cand if os.path.isfile(cand) else None
 
 
+def _extract_waveform_track_regions(tr: ET.Element, project_path: str) -> list[dict]:
+    from engine.dsp.timeline import AudioRegion
+
+    if str(tr.attrib.get("mute", "0")) == "1":
+        return []
+    tname = tr.attrib.get("name", "")
+    by_wav: dict[str, dict] = {}
+    for c in tr:
+        if c.tag != "AUDIOCLIP" or str(c.attrib.get("mute", "0")) == "1":
+            continue
+        wp = _resolve_wf_source(c.attrib.get("source", ""), project_path)
+        if not wp:
+            continue
+        try:
+            st_s = max(0.0, float(c.attrib.get("start", "0") or "0"))
+            len_s = float(c.attrib.get("length", "0") or "0")
+            off_s = max(0.0, float(c.attrib.get("offset", "0") or "0"))
+            speed = float(c.attrib.get("speed", "1") or "1")
+            gain_db = float(c.attrib.get("gain", "0") or "0")
+        except ValueError:
+            continue
+        if len_s <= 0.01:
+            continue
+        norm_w = os.path.normcase(os.path.abspath(wp))
+        entry = by_wav.setdefault(norm_w, {
+            "track_name": tname or c.attrib.get("name", ""),
+            "wav_path": wp,
+            "spans": [],
+            "regions": [],
+        })
+        entry["spans"].append((st_s, st_s + len_s, off_s))
+        entry["regions"].append(
+            AudioRegion(
+                wav_path=wp,
+                start_sec=st_s,
+                end_sec=st_s + len_s,
+                source_offset_sec=off_s,
+                gain_linear=10.0 ** (gain_db / 20.0),
+                stretch_ratio=speed if speed > 0.05 else 1.0,
+            )
+        )
+    return list(by_wav.values())
+
+
+def extract_waveform_track_clips(in_path: str) -> list[dict]:
+    tree = ET.parse(in_path)
+    root = tree.getroot()
+    out: list[dict] = []
+    for tr in root.iter("TRACK"):
+        out.extend(_extract_waveform_track_regions(tr, in_path))
+    return out
+
+
 def _inject_waveform_markers(root: ET.Element, markers: list[dict], next_id: int) -> int:
     for old_mt in [c for c in list(root) if c.tag == "MARKERTRACK" and c.attrib.get("name") == "SONG STRUCTURE"]:
         root.remove(old_mt)
@@ -248,12 +301,14 @@ def organize_waveform(
     elif detect_markers and all_wavs:
         wav_items_wf = []
         for bname, (_, tname, tr) in all_grouped:
-            for c in tr:
-                if c.tag == "AUDIOCLIP":
-                    wp = _resolve_wf_source(c.attrib.get("source", ""), in_path)
-                    if wp:
-                        wav_items_wf.append({"wav_path": wp, "bus": bname, "name": tname})
-                        break
+            for reg_entry in _extract_waveform_track_regions(tr, in_path):
+                wav_items_wf.append({
+                    "wav_path": reg_entry["wav_path"],
+                    "bus": bname,
+                    "name": tname,
+                    "clip_spans": reg_entry["spans"],
+                    "regions": reg_entry["regions"],
+                })
         if wav_items_wf:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_wf, bpm, ts_num, ts_den)]
 

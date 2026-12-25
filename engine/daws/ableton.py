@@ -37,19 +37,12 @@ def _set_track_name(track_el: ET.Element, name: str):
             el.set("Value", name)
 
 
-def _get_first_audioclip_info(track_el: ET.Element, project_path: str) -> tuple[str, Optional[str]]:
-    events_el = track_el.find("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
-    if events_el is None:
-        return "", None
-    clips = [c for c in events_el if c.tag == "AudioClip"]
-    if not clips:
-        return "", None
-    c0 = clips[0]
+def _resolve_clip_wav_path(clip_el: ET.Element, project_path: str) -> tuple[str, Optional[str]]:
     stem = ""
-    nm_el = c0.find("Name")
+    nm_el = clip_el.find("Name")
     if nm_el is not None and nm_el.attrib.get("Value"):
         stem = nm_el.attrib["Value"]
-    fref = c0.find("SampleRef/FileRef")
+    fref = clip_el.find("SampleRef/FileRef")
     wav_path = None
     if fref is not None:
         if not stem:
@@ -71,6 +64,104 @@ def _get_first_audioclip_info(track_el: ET.Element, project_path: str) -> tuple[
                     stem = os.path.splitext(os.path.basename(c))[0]
                 break
     return stem, wav_path
+
+
+def _get_first_audioclip_info(track_el: ET.Element, project_path: str) -> tuple[str, Optional[str]]:
+    events_el = track_el.find("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
+    if events_el is None:
+        return "", None
+    clips = [c for c in events_el if c.tag == "AudioClip"]
+    if not clips:
+        return "", None
+    return _resolve_clip_wav_path(clips[0], project_path)
+
+
+def _extract_ableton_track_regions(
+    live_set: ET.Element,
+    project_path: str,
+    bpm: float,
+) -> list[dict]:
+    """Extract all non-muted AudioClip timeline spans across all AudioTracks."""
+    from engine.dsp.timeline import AudioRegion
+
+    bps = max(0.1, float(bpm) / 60.0)
+    out: list[dict] = []
+    for tr in live_set.findall(".//Tracks/AudioTrack"):
+        spk_el = tr.find("DeviceChain/Mixer/Speaker/Manual")
+        if spk_el is not None and str(spk_el.attrib.get("Value", "true")).lower() == "false":
+            continue
+        tname = _get_track_name(tr)
+        events_el = tr.find("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
+        if events_el is None:
+            continue
+        clips = [c for c in events_el if c.tag == "AudioClip"]
+        if not clips:
+            continue
+        by_wav: dict[str, dict] = {}
+        for c in clips:
+            dis_el = c.find("Disabled")
+            if dis_el is not None and str(dis_el.attrib.get("Value", "false")).lower() == "true":
+                continue
+            stem, wp = _resolve_clip_wav_path(c, project_path)
+            if not wp:
+                continue
+            cs_el = c.find("CurrentStart")
+            ce_el = c.find("CurrentEnd")
+            try:
+                st_b = float(cs_el.attrib.get("Value") if cs_el is not None else c.attrib.get("Time", "0"))
+                en_b = float(ce_el.attrib.get("Value")) if ce_el is not None else st_b
+            except (TypeError, ValueError):
+                continue
+            if en_b <= st_b:
+                continue
+            loop_el = c.find("Loop")
+            off_b = 0.0
+            if loop_el is not None:
+                sr_el = loop_el.find("StartRelative") or loop_el.find("LoopStart")
+                if sr_el is not None:
+                    try:
+                        off_b = max(0.0, float(sr_el.attrib.get("Value", "0")))
+                    except ValueError:
+                        off_b = 0.0
+            gain_lin = 1.0
+            sv_el = c.find("SampleVolume")
+            if sv_el is not None:
+                try:
+                    gain_lin = max(0.0, float(sv_el.attrib.get("Value", "1")))
+                except ValueError:
+                    gain_lin = 1.0
+            st_s = max(0.0, st_b / bps)
+            en_s = max(st_s, en_b / bps)
+            off_s = max(0.0, off_b / bps)
+            norm_w = os.path.normcase(os.path.abspath(wp))
+            entry = by_wav.setdefault(norm_w, {
+                "track_name": tname or stem,
+                "wav_path": wp,
+                "spans": [],
+                "regions": [],
+            })
+            entry["spans"].append((st_s, en_s, off_s))
+            entry["regions"].append(
+                AudioRegion(
+                    wav_path=wp,
+                    start_sec=st_s,
+                    end_sec=en_s,
+                    source_offset_sec=off_s,
+                    gain_linear=gain_lin,
+                )
+            )
+        out.extend(by_wav.values())
+    return out
+
+
+def extract_ableton_track_clips(in_path: str, bpm_override: Optional[float] = None) -> list[dict]:
+    with gzip.open(in_path, "rb") as f:
+        root = ET.fromstring(f.read())
+    live_set = root.find("LiveSet")
+    if live_set is None:
+        return []
+    bpm = float(bpm_override) if (bpm_override and bpm_override > 0) else _get_ableton_bpm(live_set)
+    return _extract_ableton_track_regions(live_set, in_path, bpm)
 
 
 def _set_track_color(track_el: ET.Element, color_val: int):
@@ -417,16 +508,29 @@ def organize_ableton(
     if markers_override is not None:
         markers_list = list(markers_override)
     elif detect_markers and all_wavs:
-        wav_items_als = [
-            {"wav_path": wp, "bus": b.name, "name": nm}
-            for b in bus_order
-            for _, nm, _, wp in buckets[b.name]
-            if wp
-        ] + [
-            {"wav_path": wp, "bus": "VOCAL BUS", "name": nm}
-            for _, nm, _, wp in ungrouped_vocals
-            if wp
-        ]
+        reg_by_wav = {
+            os.path.normcase(os.path.abspath(r["wav_path"])): r
+            for r in _extract_ableton_track_regions(live_set, in_path, bpm)
+            if r.get("wav_path")
+        }
+        wav_items_als = []
+        for b in bus_order:
+            for _, nm, _, wp in buckets[b.name]:
+                if wp:
+                    r_entry = reg_by_wav.get(os.path.normcase(os.path.abspath(wp)))
+                    item_als = {"wav_path": wp, "bus": b.name, "name": nm}
+                    if r_entry:
+                        item_als["clip_spans"] = r_entry["spans"]
+                        item_als["regions"] = r_entry["regions"]
+                    wav_items_als.append(item_als)
+        for _, nm, _, wp in ungrouped_vocals:
+            if wp:
+                r_entry = reg_by_wav.get(os.path.normcase(os.path.abspath(wp)))
+                item_als = {"wav_path": wp, "bus": "VOCAL BUS", "name": nm}
+                if r_entry:
+                    item_als["clip_spans"] = r_entry["spans"]
+                    item_als["regions"] = r_entry["regions"]
+                wav_items_als.append(item_als)
         if wav_items_als:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_als, bpm, ts_num, ts_den)]
 

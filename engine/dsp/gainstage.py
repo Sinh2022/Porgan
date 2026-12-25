@@ -976,25 +976,38 @@ def analyze_project_gain_staging(
         if t.get("wav_path") and os.path.isfile(t["wav_path"])
     ]
 
-    # Extract existing clip spans per track when supported (e.g. Nuendo/Cubase)
+    # Extract existing clip spans/regions across ALL supported DAW adapters
+    from engine.dsp.timeline import extract_project_timeline
+
     _, ext = os.path.splitext(in_path)
     ext = ext.lower()
     native_supported = ext in (".npr", ".cpr", ".rpp", ".als", ".dawproject", ".tracktionedit", ".ardour")
 
-    clip_spans_by_wav: dict[str, list[tuple[float, float, float]]] = {}
-    if ext in (".npr", ".cpr"):
-        from engine.daws.cubase_nuendo import extract_nuendo_track_clips
+    tl_info = extract_project_timeline(in_path, group_vocals=True)
+    arrangement_mode = tl_info["arrangement_mode"]
+    structure_warnings = list(tl_info["warnings"])
 
-        for tc in extract_nuendo_track_clips(in_path):
-            if tc.get("wav_path"):
-                clip_spans_by_wav[os.path.normcase(os.path.abspath(tc["wav_path"]))] = tc["spans"]
+    clip_spans_by_wav: dict[str, list[tuple[float, float, float]]] = {}
+    regions_by_wav: dict[str, list[Any]] = {}
+    for st in tl_info.get("stems") or []:
+        wp = st.get("wav_path")
+        if not wp:
+            continue
+        norm_p = os.path.normcase(os.path.abspath(wp))
+        if st.get("clip_spans"):
+            clip_spans_by_wav[norm_p] = st["clip_spans"]
+        if st.get("regions"):
+            regions_by_wav[norm_p] = st["regions"]
 
     for item in wav_items:
         norm_p = os.path.normcase(os.path.abspath(item["wav_path"]))
         sp = clip_spans_by_wav.get(norm_p)
         if sp:
             item["clip_spans"] = sp
-    used_timeline_spans = any(it.get("clip_spans") for it in wav_items)
+        regs = regions_by_wav.get(norm_p)
+        if regs:
+            item["regions"] = regs
+    used_timeline_spans = any(it.get("clip_spans") or it.get("regions") for it in wav_items)
 
     origins = [
         cs - coff
@@ -1059,6 +1072,8 @@ def analyze_project_gain_staging(
         "time_sig": ts_str,
         "duration_sec": round(max_dur, 4),
         "native_clip_gain_supported": native_supported,
+        "arrangement_mode": arrangement_mode,
+        "structure_warnings": structure_warnings,
         "sections": [s.to_dict() for s in sections],
         "windows": windows,
         "tracks": track_plans,
