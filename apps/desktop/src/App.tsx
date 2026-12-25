@@ -1760,7 +1760,9 @@ export const App: React.FC = () => {
               onToggleDetectMarkers={(v) => updateSettings({ detectMarkers: v })}
               onRenameSection={(idx, label) =>
                 setDetectedSections((prev) =>
-                  prev.map((s, i) => (i === idx ? { ...s, label } : s))
+                  prev.map((s, i) =>
+                    i === idx ? { ...s, label, label_confidence: 1.0, source: "user_edited" } : s
+                  )
                 )
               }
               isBusy={isBusy}
@@ -1904,7 +1906,9 @@ export const App: React.FC = () => {
               onToggleDetectMarkers={(v) => updateSettings({ detectMarkers: v })}
               onRenameSection={(idx, label) =>
                 setDetectedSections((prev) =>
-                  prev.map((s, i) => (i === idx ? { ...s, label } : s))
+                  prev.map((s, i) =>
+                    i === idx ? { ...s, label, label_confidence: 1.0, source: "user_edited" } : s
+                  )
                 )
               }
               isBusy={isBusy}
@@ -1949,6 +1953,13 @@ export const App: React.FC = () => {
                 if (gsAnalysis) {
                   loadGainStageProject(gsAnalysis.path, {
                     sectionsOverride: gsAnalysis.sections,
+                    modeOverrides: gsModeOverrides,
+                  });
+                }
+              }}
+              onResetSections={() => {
+                if (gsAnalysis) {
+                  loadGainStageProject(gsAnalysis.path, {
                     modeOverrides: gsModeOverrides,
                   });
                 }

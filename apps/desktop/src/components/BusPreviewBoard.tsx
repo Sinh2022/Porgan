@@ -726,27 +726,48 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             </label>
             {detectMarkers && sections.length > 0 && (
               <div className="structure-strip-pills">
-                {sections.map((sec, idx) => (
-                  <span
-                    key={`${sec.start_bar}_${idx}`}
-                    className="structure-pill"
-                    style={{
-                      borderColor: `${sec.color_hex}88`,
-                      backgroundColor: `${sec.color_hex}22`,
-                    }}
-                    title={`${sec.label} • Bar ${sec.start_bar}..${sec.end_bar} (${sec.start_sec.toFixed(1)}s–${sec.end_sec.toFixed(1)}s) — Bấm để đổi nhãn`}
-                    onClick={() => {
-                      if (!onRenameSection) return;
-                      const order = ["INTRO", "VERSE", "PRE", "CHORUS", "POST", "BRIDGE", "FINAL CHORUS", "OUTRO"];
-                      const nextLbl = order[(order.indexOf(sec.label) + 1) % order.length];
-                      onRenameSection(idx, nextLbl);
-                    }}
-                  >
-                    <span className="structure-pill-dot" style={{ backgroundColor: sec.color_hex }} />
-                    <span>{sec.label}</span>
-                    <span className="structure-pill-bar">B{sec.start_bar}</span>
-                  </span>
-                ))}
+                {sections.map((sec, idx) => {
+                  const lConf = sec.label_confidence ?? 1.0;
+                  const bConf = sec.boundary_confidence ?? 1.0;
+                  const tierCls = lConf >= 0.7 ? "conf-high" : lConf >= 0.45 ? "conf-med" : "conf-low";
+                  const isEd = sec.source === "user_edited";
+                  return (
+                    <span
+                      key={`${sec.start_bar}_${idx}`}
+                      className={`structure-pill ${tierCls}${isEd ? " edited" : ""}`}
+                      style={{
+                        borderColor: `${sec.color_hex}88`,
+                        backgroundColor: `${sec.color_hex}22`,
+                      }}
+                      title={`${sec.label} • Bar ${sec.start_bar}..${sec.end_bar} (${sec.start_sec.toFixed(1)}s–${sec.end_sec.toFixed(1)}s) • B:${Math.round(bConf * 100)}% L:${Math.round(lConf * 100)}% • ${isEd ? "User edited" : "Detected"}`}
+                      onClick={() => {
+                        if (!onRenameSection) return;
+                        const order = [
+                          "INTRO",
+                          "VERSE",
+                          "PRE",
+                          "CHORUS",
+                          "POST",
+                          "BRIDGE",
+                          "FINAL CHORUS",
+                          "OUTRO",
+                          "INSTRUMENTAL",
+                          "TRANSITION",
+                          "UNKNOWN",
+                        ];
+                        const nextLbl = order[(order.indexOf(sec.label) + 1) % order.length];
+                        onRenameSection(idx, nextLbl);
+                      }}
+                    >
+                      <span className="structure-pill-dot" style={{ backgroundColor: sec.color_hex }} />
+                      <span>
+                        {sec.label}
+                        {lConf < 0.7 && !isEd ? " ?" : ""}
+                      </span>
+                      <span className="structure-pill-bar">B{sec.start_bar}</span>
+                    </span>
+                  );
+                })}
               </div>
             )}
           </div>

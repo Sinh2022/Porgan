@@ -109,6 +109,14 @@ export interface SystemSettings {
   };
 }
 
+export interface SectionEvidence {
+  novelty?: number;
+  repetition?: number;
+  energy_contrast?: number;
+  role_contrast?: number;
+  harmonic_contrast?: number;
+}
+
 export interface SongSection {
   label: string;
   start_bar: number;
@@ -118,6 +126,13 @@ export interface SongSection {
   color_hex: string;
   energy?: number;
   stem_density?: number;
+  boundary_confidence?: number;
+  label_confidence?: number;
+  evidence?: SectionEvidence;
+  warnings?: string[];
+  cluster_id?: number;
+  source?: "detected" | "user_edited" | "imported" | string;
+  boundary_offset_sec?: number;
 }
 
 export interface GainStageConfigState {
@@ -172,6 +187,8 @@ export interface GainStageAnalysis {
   time_sig: string;
   duration_sec: number;
   native_clip_gain_supported: boolean;
+  arrangement_mode?: string;
+  structure_warnings?: string[];
   sections: SongSection[];
   tracks: GainStageTrackPlan[];
 }
@@ -342,6 +359,8 @@ export interface AudioAnalysisResult {
   alt_short: string | null;
   alt_camelot: string | null;
   sections?: SongSection[] | null;
+  arrangement_mode?: string;
+  structure_warnings?: string[];
 }
 
 export interface OrganizeResult {

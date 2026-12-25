@@ -5365,3 +5365,114 @@ html, body, #root {
   flex: 1;
   min-width: 0;
 }
+
+/* Song Structure Confidence, Evidence & Warnings */
+.gs-warn-banner {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.gs-review-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.gs-timeline-seg {
+  cursor: pointer;
+}
+.gs-timeline-seg.conf-l-med {
+  border-style: dashed !important;
+}
+.gs-timeline-seg.conf-l-low {
+  border-style: dotted !important;
+  opacity: 0.78;
+}
+.gs-timeline-seg.selected {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.gs-evidence-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--win-text-secondary);
+}
+.gs-ev-title {
+  font-weight: 600;
+  color: var(--win-text-primary);
+}
+.gs-ev-item {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.gs-ev-warn {
+  color: #fbbf24;
+}
+
+.gs-marker-chip.conf-l-med {
+  border-style: dashed !important;
+}
+.gs-marker-chip.conf-l-low {
+  border-style: dotted !important;
+}
+.gs-conf-q {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  padding: 0 2px;
+}
+.gs-edited-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(96, 205, 255, 0.14);
+  color: var(--win-accent);
+}
+.gs-mini-btn {
+  border: 0;
+  background: transparent;
+  color: var(--win-text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.gs-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--win-text-primary);
+}
+
+.structure-pill.conf-med {
+  border-style: dashed !important;
+}
+.structure-pill.conf-low {
+  border-style: dotted !important;
+  opacity: 0.78;
+}
+.structure-pill.edited {
+  box-shadow: 0 0 0 1px rgba(96, 205, 255, 0.35);
+}

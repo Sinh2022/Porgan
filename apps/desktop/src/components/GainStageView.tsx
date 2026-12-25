@@ -30,6 +30,9 @@ const SECTION_LABELS = [
   "BRIDGE",
   "FINAL CHORUS",
   "OUTRO",
+  "INSTRUMENTAL",
+  "TRANSITION",
+  "UNKNOWN",
 ];
 
 const SECTION_COLORS: Record<string, string> = {
@@ -41,7 +44,17 @@ const SECTION_COLORS: Record<string, string> = {
   BRIDGE: "#5e9994",
   "FINAL CHORUS": "#b08060",
   OUTRO: "#7c8797",
+  INSTRUMENTAL: "#14b8a6",
+  TRANSITION: "#94a3b8",
+  UNKNOWN: "#6b7280",
 };
+
+function getConfTier(conf?: number): "high" | "med" | "low" {
+  const c = conf ?? 1.0;
+  if (c >= 0.7) return "high";
+  if (c >= 0.45) return "med";
+  return "low";
+}
 
 interface GainStageViewProps {
   lang?: LanguageCode;
@@ -61,6 +74,7 @@ interface GainStageViewProps {
   onBrowseProject: () => void;
   onLoadProject: (path: string) => void;
   onReanalyze: () => void;
+  onResetSections?: () => void;
   onApplyGainStage: () => void;
   onOpenOutputFolder: (path: string) => void;
   onOpenInDaw: (path: string) => void;
@@ -87,6 +101,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   onBrowseProject,
   onLoadProject,
   onReanalyze,
+  onResetSections,
   onApplyGainStage,
   onOpenOutputFolder,
   onOpenInDaw,
@@ -96,6 +111,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 }) => {
   const [newMarkerBar, setNewMarkerBar] = useState("1");
   const [newMarkerLabel, setNewMarkerLabel] = useState("VERSE");
+  const [selectedSegIdx, setSelectedSegIdx] = useState<number | null>(null);
+  const [undoStack, setUndoStack] = useState<SongSection[][]>([]);
+  const [redoStack, setRedoStack] = useState<SongSection[][]>([]);
   const isVi = lang === "vi-VN";
   const gsErrs = useMemo(() => validateGainStageConfig(gainConfig), [gainConfig]);
 
@@ -179,12 +197,49 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   const totalDur = Math.max(1, analysis.duration_sec || 1);
   const splitTracksCount = analysis.tracks.filter((t) => t.split_count > 1).length;
   const totalClipsCount = analysis.tracks.reduce((acc, t) => acc + t.split_count, 0);
+  const hasLowConfMarker = analysis.sections.some(
+    (s) => s.source !== "user_edited" && (s.label_confidence ?? 1.0) < 0.45
+  );
+  const selectedSec =
+    selectedSegIdx !== null && selectedSegIdx >= 0 && selectedSegIdx < analysis.sections.length
+      ? analysis.sections[selectedSegIdx]
+      : null;
+
+  const commitSections = (next: SongSection[]) => {
+    setUndoStack((prev) => [...prev.slice(-19), analysis.sections]);
+    setRedoStack([]);
+    onUpdateSections(next);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prevSecs = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s, analysis.sections]);
+    onUpdateSections(prevSecs);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const nextSecs = redoStack[redoStack.length - 1];
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s, analysis.sections]);
+    onUpdateSections(nextSecs);
+  };
 
   const handleLabelChange = (idx: number, label: string) => {
     const next = analysis.sections.map((s, i) =>
-      i === idx ? { ...s, label, color_hex: SECTION_COLORS[label] || s.color_hex } : s
+      i === idx
+        ? {
+            ...s,
+            label,
+            color_hex: SECTION_COLORS[label] || s.color_hex,
+            label_confidence: 1.0,
+            source: "user_edited" as const,
+          }
+        : s
     );
-    onUpdateSections(next);
+    commitSections(next);
   };
 
   const handleBarChange = (idx: number, barVal: number) => {
@@ -195,12 +250,63 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
     const den = Math.max(1, Number(tsParts[1]) || 4);
     const barSec = (1.0 / bps) * num * (4.0 / den);
     const next = analysis.sections
-      .map((s, i) => (i === idx ? { ...s, start_bar: barVal, start_sec: (barVal - 1) * barSec } : s))
+      .map((s, i) =>
+        i === idx
+          ? {
+              ...s,
+              start_bar: barVal,
+              start_sec: (barVal - 1) * barSec,
+              boundary_confidence: 1.0,
+              source: "user_edited" as const,
+            }
+          : s
+      )
       .sort((a, b) => a.start_bar - b.start_bar);
     for (let i = 0; i < next.length - 1; i++) {
       next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
     }
-    onUpdateSections(next);
+    commitSections(next);
+  };
+
+  const handleSplitSection = (idx: number) => {
+    const sec = analysis.sections[idx];
+    if (!sec || sec.end_bar - sec.start_bar < 2) return;
+    const midBar = sec.start_bar + Math.floor((sec.end_bar - sec.start_bar) / 2);
+    const bps = analysis.bpm / 60.0;
+    const tsParts = (analysis.time_sig || "4/4").split("/");
+    const num = Math.max(1, Number(tsParts[0]) || 4);
+    const den = Math.max(1, Number(tsParts[1]) || 4);
+    const barSec = (1.0 / bps) * num * (4.0 / den);
+    const midSec = (midBar - 1) * barSec;
+    const left: SongSection = {
+      ...sec,
+      end_bar: midBar,
+      end_sec: midSec,
+      source: "user_edited",
+    };
+    const right: SongSection = {
+      ...sec,
+      start_bar: midBar,
+      start_sec: midSec,
+      boundary_confidence: 1.0,
+      source: "user_edited",
+    };
+    const next = [...analysis.sections.slice(0, idx), left, right, ...analysis.sections.slice(idx + 1)];
+    commitSections(next);
+  };
+
+  const handleMergeNext = (idx: number) => {
+    if (idx < 0 || idx >= analysis.sections.length - 1) return;
+    const cur = analysis.sections[idx];
+    const nxt = analysis.sections[idx + 1];
+    const merged: SongSection = {
+      ...cur,
+      end_bar: nxt.end_bar,
+      end_sec: nxt.end_sec,
+      source: "user_edited",
+    };
+    const next = [...analysis.sections.slice(0, idx), merged, ...analysis.sections.slice(idx + 2)];
+    commitSections(next);
   };
 
   const handleRemoveSection = (idx: number) => {
@@ -209,7 +315,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
     for (let i = 0; i < next.length - 1; i++) {
       next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
     }
-    onUpdateSections(next);
+    commitSections(next);
   };
 
   const handleAddSection = () => {
@@ -226,6 +332,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
       start_sec: (sb - 1) * barSec,
       end_sec: (sb + 7) * barSec,
       color_hex: SECTION_COLORS[newMarkerLabel] || "#64748B",
+      boundary_confidence: 1.0,
+      label_confidence: 1.0,
+      source: "user_edited",
     };
     const next = [...analysis.sections.filter((s) => s.start_bar !== sb), added].sort(
       (a, b) => a.start_bar - b.start_bar
@@ -233,7 +342,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
     for (let i = 0; i < next.length - 1; i++) {
       next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
     }
-    onUpdateSections(next);
+    commitSections(next);
   };
 
   return (
@@ -308,6 +417,18 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             {isVi
               ? `Cấu trúc bài nhạc (${analysis.sections.length} Marker)`
               : `Song Structure (${analysis.sections.length} Markers)`}
+            {hasLowConfMarker && (
+              <span
+                className="gs-review-badge"
+                title={
+                  isVi
+                    ? "Có đoạn độ tin cậy nhãn thấp (<45%) — nên kiểm tra lại trước khi ghi Marker"
+                    : "Some sections have low label confidence (<45%) — review before committing"
+                }
+              >
+                {isVi ? "Cần rà soát" : "Review"}
+              </span>
+            )}
           </div>
           <div className="gs-head-controls">
             <label className="gs-inline-check">
@@ -318,6 +439,40 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               />
               <span>{isVi ? "Ghi / Đồng bộ Marker Track" : "Write / Sync Marker Track"}</span>
             </label>
+            <button
+              type="button"
+              className="win-btn compact subtle"
+              disabled={undoStack.length === 0}
+              onClick={handleUndo}
+              title={isVi ? "Hoàn tác chỉnh sửa Marker" : "Undo marker edit"}
+            >
+              {isVi ? "Hoàn tác" : "Undo"}
+            </button>
+            <button
+              type="button"
+              className="win-btn compact subtle"
+              disabled={redoStack.length === 0}
+              onClick={handleRedo}
+              title={isVi ? "Làm lại chỉnh sửa Marker" : "Redo marker edit"}
+            >
+              {isVi ? "Làm lại" : "Redo"}
+            </button>
+            {onResetSections && (
+              <button
+                type="button"
+                className="win-btn compact subtle"
+                disabled={isBusy}
+                onClick={() => {
+                  setUndoStack([]);
+                  setRedoStack([]);
+                  setSelectedSegIdx(null);
+                  onResetSections();
+                }}
+                title={isVi ? "Tự động phân tích lại từ đầu" : "Re-run automatic detection"}
+              >
+                {isVi ? "Auto-detect" : "Auto-detect"}
+              </button>
+            )}
             <div className="gs-marker-add">
               <select
                 className="gs-marker-select"
@@ -346,22 +501,48 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           </div>
         </div>
 
+        {(analysis.arrangement_mode === "source_audio_only" || (analysis.structure_warnings && analysis.structure_warnings.length > 0)) && (
+          <div className="gs-warn-banner">
+            {(analysis.structure_warnings && analysis.structure_warnings.length > 0
+              ? analysis.structure_warnings
+              : ["Analysis uses source audio, not the complete DAW arrangement"]
+            ).join(" • ")}
+          </div>
+        )}
+
         <div className="gs-timeline-bar">
           {analysis.sections.map((sec, idx) => {
             const wPct = Math.max(4, ((sec.end_sec - sec.start_sec) / totalDur) * 100);
+            const bTier = getConfTier(sec.boundary_confidence);
+            const lTier = getConfTier(sec.label_confidence);
+            const bPct = Math.round((sec.boundary_confidence ?? 1.0) * 100);
+            const lPct = Math.round((sec.label_confidence ?? 1.0) * 100);
+            const isSel = selectedSegIdx === idx;
+            const srcLabel = sec.source === "user_edited" ? "User edited" : "Detected";
             return (
               <div
                 key={`${sec.start_bar}_${idx}`}
-                className="gs-timeline-seg"
+                className={`gs-timeline-seg conf-b-${bTier} conf-l-${lTier}${isSel ? " selected" : ""}`}
                 style={{
                   width: `${wPct}%`,
                   backgroundColor: `${sec.color_hex}33`,
                   borderColor: sec.color_hex,
                 }}
-                title={`${sec.label} • Bar ${sec.start_bar}..${sec.end_bar} (${sec.start_sec.toFixed(1)}s–${sec.end_sec.toFixed(1)}s)`}
+                role="button"
+                tabIndex={0}
+                aria-label={`${sec.label}, Bar ${sec.start_bar} to ${sec.end_bar}, Boundary ${bPct}%, Label ${lPct}%, ${srcLabel}`}
+                title={`${sec.label}${lTier !== "high" ? "?" : ""} • Bar ${sec.start_bar}..${sec.end_bar} (${sec.start_sec.toFixed(1)}s–${sec.end_sec.toFixed(1)}s) • B:${bPct}% L:${lPct}% • ${srcLabel}`}
+                onClick={() => setSelectedSegIdx(isSel ? null : idx)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedSegIdx(isSel ? null : idx);
+                  }
+                }}
               >
                 <span className="gs-timeline-lbl" style={{ color: sec.color_hex }}>
                   {sec.label}
+                  {lTier !== "high" && sec.source !== "user_edited" ? " ?" : ""}
                 </span>
                 <span className="gs-timeline-barnum">B{sec.start_bar}</span>
               </div>
@@ -369,41 +550,109 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           })}
         </div>
 
+        {selectedSec && (
+          <div className="gs-evidence-panel">
+            <span className="gs-ev-title">
+              {selectedSec.label} (B{selectedSec.start_bar}–{selectedSec.end_bar})
+            </span>
+            <span className="gs-ev-item">
+              Boundary: {Math.round((selectedSec.boundary_confidence ?? 1.0) * 100)}%
+            </span>
+            <span className="gs-ev-item">
+              Label: {Math.round((selectedSec.label_confidence ?? 1.0) * 100)}%
+            </span>
+            <span className="gs-ev-item">
+              {selectedSec.source === "user_edited" ? "User edited" : "Detected"}
+            </span>
+            {selectedSec.evidence && (
+              <>
+                <span className="gs-ev-item">Nov: {Math.round((selectedSec.evidence.novelty ?? 0) * 100)}%</span>
+                <span className="gs-ev-item">Rep: {Math.round((selectedSec.evidence.repetition ?? 0) * 100)}%</span>
+                <span className="gs-ev-item">Eng: {Math.round((selectedSec.evidence.energy_contrast ?? 0) * 100)}%</span>
+                <span className="gs-ev-item">Role: {Math.round((selectedSec.evidence.role_contrast ?? 0) * 100)}%</span>
+                <span className="gs-ev-item">Harm: {Math.round((selectedSec.evidence.harmonic_contrast ?? 0) * 100)}%</span>
+              </>
+            )}
+            {selectedSec.cluster_id !== undefined && selectedSec.cluster_id >= 0 && (
+              <span className="gs-ev-item">Group #{selectedSec.cluster_id + 1}</span>
+            )}
+            {selectedSec.boundary_offset_sec ? (
+              <span className="gs-ev-item">Offset: {selectedSec.boundary_offset_sec > 0 ? "+" : ""}{selectedSec.boundary_offset_sec.toFixed(2)}s</span>
+            ) : null}
+            {selectedSec.warnings && selectedSec.warnings.length > 0 && (
+              <span className="gs-ev-warn">{selectedSec.warnings.join("; ")}</span>
+            )}
+          </div>
+        )}
+
         <div className="gs-marker-chips">
-          {analysis.sections.map((sec, idx) => (
-            <div key={`${sec.start_bar}_${idx}_edit`} className="gs-marker-chip" style={{ borderColor: `${sec.color_hex}66` }}>
-              <span className="gs-marker-dot" style={{ backgroundColor: sec.color_hex }} />
-              <select
-                className="gs-marker-select"
-                value={sec.label}
-                onChange={(e) => handleLabelChange(idx, e.target.value)}
+          {analysis.sections.map((sec, idx) => {
+            const lTier = getConfTier(sec.label_confidence);
+            const isEdited = sec.source === "user_edited";
+            return (
+              <div
+                key={`${sec.start_bar}_${idx}_edit`}
+                className={`gs-marker-chip conf-l-${lTier}${isEdited ? " edited" : ""}`}
+                style={{ borderColor: `${sec.color_hex}66` }}
+                title={`Boundary ${Math.round((sec.boundary_confidence ?? 1) * 100)}% • Label ${Math.round((sec.label_confidence ?? 1) * 100)}%`}
               >
-                {SECTION_LABELS.map((lbl) => (
-                  <option key={lbl} value={lbl}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-              <span className="gs-marker-bar-lbl">Bar</span>
-              <input
-                type="number"
-                min={1}
-                className="gs-marker-bar-input"
-                value={sec.start_bar}
-                onChange={(e) => handleBarChange(idx, parseInt(e.target.value, 10))}
-              />
-              {analysis.sections.length > 1 && (
-                <button
-                  type="button"
-                  className="gs-marker-del"
-                  onClick={() => handleRemoveSection(idx)}
-                  title={isVi ? "Xóa Marker" : "Remove Marker"}
+                <span className="gs-marker-dot" style={{ backgroundColor: sec.color_hex }} />
+                <select
+                  className="gs-marker-select"
+                  value={sec.label}
+                  onChange={(e) => handleLabelChange(idx, e.target.value)}
                 >
-                  <TrashIcon size={11} />
-                </button>
-              )}
-            </div>
-          ))}
+                  {SECTION_LABELS.map((lbl) => (
+                    <option key={lbl} value={lbl}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+                {lTier !== "high" && !isEdited && (
+                  <span className="gs-conf-q" title={isVi ? "Độ tin cậy nhãn thấp" : "Low label confidence"}>?</span>
+                )}
+                {isEdited && <span className="gs-edited-tag">Edited</span>}
+                <span className="gs-marker-bar-lbl">Bar</span>
+                <input
+                  type="number"
+                  min={1}
+                  className="gs-marker-bar-input"
+                  value={sec.start_bar}
+                  onChange={(e) => handleBarChange(idx, parseInt(e.target.value, 10))}
+                />
+                {sec.end_bar - sec.start_bar >= 2 && (
+                  <button
+                    type="button"
+                    className="gs-mini-btn"
+                    onClick={() => handleSplitSection(idx)}
+                    title={isVi ? "Chia đôi đoạn" : "Split section"}
+                  >
+                    ÷
+                  </button>
+                )}
+                {idx < analysis.sections.length - 1 && (
+                  <button
+                    type="button"
+                    className="gs-mini-btn"
+                    onClick={() => handleMergeNext(idx)}
+                    title={isVi ? "Gộp với đoạn sau" : "Merge with next"}
+                  >
+                    ⊕
+                  </button>
+                )}
+                {analysis.sections.length > 1 && (
+                  <button
+                    type="button"
+                    className="gs-marker-del"
+                    onClick={() => handleRemoveSection(idx)}
+                    title={isVi ? "Xóa Marker" : "Remove Marker"}
+                  >
+                    <TrashIcon size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 

@@ -18,6 +18,9 @@ export const SONG_STRUCTURE_LABELS = [
   "BRIDGE",
   "FINAL CHORUS",
   "OUTRO",
+  "INSTRUMENTAL",
+  "TRANSITION",
+  "UNKNOWN",
 ] as const;
 
 export const BUS_DESCRIPTIONS: Record<string, string> = {
