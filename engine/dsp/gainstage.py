@@ -1026,6 +1026,7 @@ def analyze_project_gain_staging(
     if timeline_origin_sec < 0.05:
         timeline_origin_sec = 0.0
 
+    tempo_map_summary: dict[str, Any] = {}
     if sections_override is not None and len(sections_override) > 0:
         sections = _sections_from_override(sections_override, bpm, ts_num, ts_den)
     else:
@@ -1039,11 +1040,16 @@ def analyze_project_gain_staging(
         )
         sections = st_res.sections
         structure_warnings = list(st_res.warnings)
+        tempo_map_summary = dict(st_res.tempo_map_summary or {})
         if not used_timeline_spans and timeline_origin_sec > 0.0:
             bar_sec = (60.0 / max(20.0, bpm)) * max(1, ts_num) * (4.0 / max(1, ts_den))
             for s in sections:
                 s.start_sec = round(s.start_sec + timeline_origin_sec, 4)
                 s.end_sec = round(s.end_sec + timeline_origin_sec, 4)
+                if s.raw_start_sec is not None:
+                    s.raw_start_sec = round(s.raw_start_sec + timeline_origin_sec, 4)
+                if s.raw_end_sec is not None:
+                    s.raw_end_sec = round(s.raw_end_sec + timeline_origin_sec, 4)
                 s.start_bar = max(1, 1 + int(round(s.start_sec / bar_sec)))
                 s.end_bar = max(s.start_bar + 1, 1 + int(round(s.end_sec / bar_sec)))
 
@@ -1090,6 +1096,7 @@ def analyze_project_gain_staging(
         "native_clip_gain_supported": native_supported,
         "arrangement_mode": arrangement_mode,
         "structure_warnings": structure_warnings,
+        "tempo_map_summary": tempo_map_summary,
         "sections": [s.to_dict() for s in sections],
         "windows": windows,
         "tracks": track_plans,

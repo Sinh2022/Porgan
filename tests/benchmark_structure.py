@@ -30,7 +30,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from engine.dsp.structure import detect_song_structure  # noqa: E402
+from engine.dsp.structure import StructureConfig, analyze_song_structure, detect_song_structure  # noqa: E402
 
 
 def _bar_sec(bpm: float, num: int = 4, den: int = 4) -> float:
@@ -841,11 +841,139 @@ def run_benchmark() -> dict[str, Any]:
     }
 
 
+def run_ablation() -> dict[str, Any]:
+    """
+    Controlled ablation comparing Fixed-Grid (enable_adaptive_tempo_grid=False)
+    vs Background Hybrid (enable_adaptive_tempo_grid=True) across 6 perturbation fixtures.
+    """
+    sr = 8000
+
+    def _write_ablation_wav(path: str, beat_times: list[float], sec_fn, midbar_shift_idx: int = -1) -> list[float]:
+        dur = beat_times[-1] + 0.5
+        n_tot = int(round(dur * sr))
+        buf = [0.0] * n_tot
+        for bi, bt in enumerate(beat_times):
+            amp, freq = sec_fn(bi)
+            s0 = int(round(bt * sr))
+            hit_len = min(n_tot - s0, int(0.18 * sr))
+            is_down = (bi % 4) == 0
+            click_amp = amp * (1.0 if is_down else 0.55)
+            click_f = 95.0 if is_down else 160.0
+            for k in range(hit_len):
+                env = math.exp(-k / max(1.0, sr * 0.025))
+                buf[s0 + k] += click_amp * env * math.sin(2.0 * math.pi * click_f * (k / sr))
+            next_s = int(round(beat_times[bi + 1] * sr)) if bi + 1 < len(beat_times) else n_tot
+            for k in range(s0, min(n_tot, next_s)):
+                buf[k] += amp * 0.35 * math.sin(2.0 * math.pi * freq * (k / sr))
+        pcm = array.array("h", [int(max(-32767, min(32767, round(x * 32767.0)))) for x in buf])
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+        return beat_times
+
+    def _sec_4vc(bi: int):
+        if bi < 32:
+            return (0.28, 220.0)
+        if bi < 64:
+            return (0.72, 523.3)
+        if bi < 96:
+            return (0.28, 220.0)
+        return (0.75, 523.3)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cases: list[tuple[str, str, float, list[float]]] = []
+        # 1. Leading offset +350ms
+        b1 = [0.35 + k * 0.5 for k in range(129)]
+        p1 = os.path.join(tmp, "01_offset.wav")
+        _write_ablation_wav(p1, b1, _sec_4vc)
+        cases.append(("leading_offset_350ms", p1, 120.0, [b1[32], b1[64], b1[96]]))
+
+        # 2. Wrong scalar BPM hint (120 BPM hint on 130 BPM audio)
+        b2 = [k * (60.0 / 130.0) for k in range(129)]
+        p2 = os.path.join(tmp, "02_wrong_bpm.wav")
+        _write_ablation_wav(p2, b2, _sec_4vc)
+        cases.append(("wrong_scalar_bpm_130_vs_120", p2, 120.0, [b2[32], b2[64], b2[96]]))
+
+        # 3. Live tempo drift 115 -> 128 BPM
+        b3 = [0.0]
+        for k in range(128):
+            bpm_k = 115.0 + (13.0 * k / 128.0)
+            b3.append(b3[-1] + 60.0 / bpm_k)
+        p3 = os.path.join(tmp, "03_drift.wav")
+        _write_ablation_wav(p3, b3, _sec_4vc)
+        cases.append(("live_tempo_drift_115_128", p3, 120.0, [b3[32], b3[64], b3[96]]))
+
+        # 4. Step tempo change 112 -> 132 BPM
+        b4 = [0.0]
+        for k in range(128):
+            b4.append(b4[-1] + 60.0 / (112.0 if k < 64 else 132.0))
+        p4 = os.path.join(tmp, "04_step.wav")
+        _write_ablation_wav(p4, b4, _sec_4vc)
+        cases.append(("step_tempo_112_132", p4, 120.0, [b4[32], b4[64], b4[96]]))
+
+        # 5. Unquantized drummer microtiming (+/- 25ms jitter, steady 120 BPM)
+        rng = random.Random(77)
+        b5 = [max(0.0, k * 0.5 + (0.0 if k % 4 == 0 else rng.uniform(-0.025, 0.025))) for k in range(129)]
+        p5 = os.path.join(tmp, "05_micro.wav")
+        _write_ablation_wav(p5, b5, _sec_4vc)
+        cases.append(("microtiming_jitter_25ms", p5, 120.0, [b5[32], b5[64], b5[96]]))
+
+        # 6. Mid-bar transition (Chorus enters 2 beats early at beat 30)
+        b6 = [k * 0.5 for k in range(129)]
+        p6 = os.path.join(tmp, "06_midbar.wav")
+        _write_ablation_wav(p6, b6, lambda bi: (0.28, 220.0) if bi < 30 else ((0.72, 523.3) if bi < 64 else ((0.28, 220.0) if bi < 96 else (0.75, 523.3))))
+        cases.append(("midbar_transition", p6, 120.0, [b6[30], b6[64], b6[96]]))
+
+        results: dict[str, Any] = {}
+        for mode_name, flag in (("fixed_grid", False), ("hybrid_bg", True)):
+            h05 = h15 = gt_tot = pr_tot = 0
+            errs: list[float] = []
+            per_case: list[dict[str, Any]] = []
+            for cid, wp, hint_bpm, gt_b in cases:
+                res = analyze_song_structure(
+                    [{"wav_path": wp, "bus": "DRUM BUS", "name": cid}],
+                    bpm=hint_bpm,
+                    config=StructureConfig(enable_adaptive_tempo_grid=flag, snap_mode="off" if flag else "bar"),
+                )
+                pr_b = [float(s.start_sec) for s in res.sections[1:]]
+                m05, _ = _match_boundaries(gt_b, pr_b, 0.5)
+                m15, _ = _match_boundaries(gt_b, pr_b, 1.5)
+                h05 += m05
+                h15 += m15
+                gt_tot += len(gt_b)
+                pr_tot += len(pr_b)
+                case_errs = [min((abs(pb - gb) for pb in pr_b), default=5.0) for gb in gt_b]
+                errs.extend(case_errs)
+                per_case.append({"id": cid, "h05": m05, "h15": m15, "gt": len(gt_b), "max_err_s": round(max(case_errs), 3)})
+            med_e = sorted(errs)[len(errs) // 2] if errs else 0.0
+            f1_05 = (2.0 * h05 / max(1, gt_tot + pr_tot))
+            f1_15 = (2.0 * h15 / max(1, gt_tot + pr_tot))
+            results[mode_name] = {
+                "f1_05s": round(f1_05, 4),
+                "f1_15s": round(f1_15, 4),
+                "median_err_sec": round(med_e, 3),
+                "per_case": per_case,
+            }
+        return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--save-baseline", default=None)
     ap.add_argument("--compare", action="append", default=[])
+    ap.add_argument("--ablation", action="store_true")
     args = ap.parse_args()
+
+    if args.ablation:
+        abl = run_ablation()
+        print("=== Controlled Ablation: Fixed-Grid vs Background Hybrid ===")
+        for k, v in abl.items():
+            print(f"{k}: F1@0.5s={v['f1_05s']:.3f} F1@1.5s={v['f1_15s']:.3f} MedianErr={v['median_err_sec']}s")
+            for c in v["per_case"]:
+                print(f"  {c['id']}: H0.5={c['h05']}/{c['gt']} H1.5={c['h15']}/{c['gt']} max_err={c['max_err_s']}s")
+        return
 
     res = run_benchmark()
     print("=== Porgan Song Structure Benchmark ===")

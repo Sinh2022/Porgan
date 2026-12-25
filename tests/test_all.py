@@ -2061,7 +2061,7 @@ def test_nuendo_multilane_automation_and_ppool_pointers():
             assert len(mevs_gs) >= 1 and len(mevs_gs) <= 4
             for mev in mevs_gs:
                 t_sec = struct.unpack(">d", a_gs[mev[2] + 4 + struct.unpack(">I", a_gs[mev[2] : mev[2] + 4])[0] + 6 : mev[2] + 4 + struct.unpack(">I", a_gs[mev[2] : mev[2] + 4])[0] + 14])[0]
-                assert 2.0 <= t_sec <= 68.0, f"Timeline marker out of Bar 3..35 range: {t_sec}s"
+                assert 1.5 <= t_sec <= 68.0, f"Timeline marker out of Bar 2..35 range: {t_sec}s"
             # Verify multi-lane MAutomationNode points to its first MAutomationTrack
             mate_gs = [o for o in o_gs if o[4] == "MAudioTrackEvent"][0]
             man_gs = [o for o in o_gs if o[4] == "MAutomationNode" and mate_gs[2] <= o[0] < mate_gs[3]][0]
@@ -2450,6 +2450,121 @@ def test_p1_native_marker_writing_all_daws():
     print("[PASS] test_p1_native_marker_writing_all_daws")
 
 
+def test_bg_tempo_map_coordinates_and_tracking():
+    import array as _arr
+    import wave
+    from engine.dsp.beat_grid import (
+        MeterEvent,
+        TempoEvent,
+        TempoMap,
+        beat_position_to_bar_beat,
+        beat_position_to_time,
+        time_to_beat_position,
+    )
+    from engine.dsp.structure import StructureConfig, analyze_song_structure
+
+    # 1. Round-trip coordinate accuracy on variable piecewise TempoMap
+    tmap = TempoMap(
+        beat_anchors=[],
+        tempo_events=[
+            TempoEvent(0.0, 115.0),
+            TempoEvent(32.0, 128.0),
+            TempoEvent(64.0, 120.0),
+        ],
+        meter_events=[MeterEvent(0.0, 4, 4)],
+        project_start_sec=0.35,
+        first_downbeat_sec=0.35,
+        duration_sec=60.0,
+        global_confidence=0.92,
+        is_variable_tempo=True,
+    )
+    for t_probe in (0.35, 5.123, 18.75, 34.5, 52.1):
+        q = time_to_beat_position(t_probe, tmap)
+        t_back = beat_position_to_time(q, tmap)
+        assert abs(t_back - t_probe) < 1e-5, f"Round-trip failed: {t_probe} -> {q} -> {t_back}"
+    bar_idx, beat_in = beat_position_to_bar_beat(32.0, tmap)
+    assert bar_idx == 9 and abs(beat_in - 1.0) < 1e-4
+
+    # Helper to synthesize beat-accurate percussive + harmonic WAV at variable beat times
+    def _write_beat_song(path: str, beat_times: list[float], section_at_beat, sr: int = 8000):
+        dur = beat_times[-1] + 0.5
+        n_tot = int(round(dur * sr))
+        buf = [0.0] * n_tot
+        for bi, bt in enumerate(beat_times):
+            amp, freq = section_at_beat(bi)
+            s0 = int(round(bt * sr))
+            hit_len = min(n_tot - s0, int(0.18 * sr))
+            is_down = (bi % 4) == 0
+            click_amp = amp * (1.0 if is_down else 0.55)
+            click_f = 95.0 if is_down else 160.0
+            for k in range(hit_len):
+                env = math.exp(-k / max(1.0, sr * 0.025))
+                buf[s0 + k] += click_amp * env * math.sin(2.0 * math.pi * click_f * (k / sr))
+            # Sustained harmonic pad until next beat
+            next_s = int(round(beat_times[bi + 1] * sr)) if bi + 1 < len(beat_times) else n_tot
+            for k in range(s0, min(n_tot, next_s)):
+                buf[k] += amp * 0.35 * math.sin(2.0 * math.pi * freq * (k / sr))
+        pcm = _arr.array("h", [int(max(-32767, min(32767, round(x * 32767.0)))) for x in buf])
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # 2. Live step tempo change (112 BPM -> 132 BPM at beat 64) with wrong 120 BPM hint
+        bts = [0.0]
+        for k in range(128):
+            bpm_k = 112.0 if k < 64 else 132.0
+            bts.append(bts[-1] + 60.0 / bpm_k)
+        # Verse(0..32) Chorus(32..64) Verse(64..96) FinalChorus(96..128)
+        def _sec_fn(bi: int):
+            if bi < 32:
+                return (0.28, 220.0)
+            if bi < 64:
+                return (0.72, 523.3)
+            if bi < 96:
+                return (0.28, 220.0)
+            return (0.75, 523.3)
+
+        step_p = os.path.join(tmp, "StepTempo.wav")
+        _write_beat_song(step_p, bts, _sec_fn)
+        res_hyb = analyze_song_structure(
+            [{"wav_path": step_p, "bus": "DRUM BUS", "name": "StepTempo"}],
+            bpm=120.0,
+            config=StructureConfig(enable_adaptive_tempo_grid=True, snap_mode="off"),
+        )
+        assert res_hyb.tempo_map_summary.get("is_variable_tempo") is True, res_hyb.tempo_map_summary
+        assert res_hyb.tempo_map_summary.get("mean_residual_ms", 999.0) <= 25.0, res_hyb.tempo_map_summary
+        assert len(res_hyb.sections) >= 4
+        # Verify snap_mode="off" keeps raw_start_sec == start_sec and snap_delta_ms == 0
+        for s in res_hyb.sections:
+            assert s.snap_mode == "off"
+            assert abs(s.snap_delta_ms) < 1e-3
+            assert s.raw_start_sec is not None and abs(s.raw_start_sec - s.start_sec) < 1e-4
+
+        # 3. Snap modes (off vs bar) preserve raw_start_sec
+        res_bar = analyze_song_structure(
+            [{"wav_path": step_p, "bus": "DRUM BUS", "name": "StepTempo"}],
+            bpm=120.0,
+            config=StructureConfig(enable_adaptive_tempo_grid=True, snap_mode="bar"),
+        )
+        assert res_bar.sections[0].raw_start_sec is not None
+
+        # 4. Leading offset (+350ms) on steady 120 BPM track
+        bts_off = [0.35 + k * 0.5 for k in range(129)]
+        off_p = os.path.join(tmp, "Offset350.wav")
+        _write_beat_song(off_p, bts_off, _sec_fn)
+        res_off = analyze_song_structure(
+            [{"wav_path": off_p, "bus": "DRUM BUS", "name": "Offset350"}],
+            bpm=120.0,
+            config=StructureConfig(enable_adaptive_tempo_grid=True),
+        )
+        assert abs(res_off.tempo_map_summary.get("downbeat_offset_sec", 0.0) - 0.35) < 0.12, res_off.tempo_map_summary
+
+    print("[PASS] test_bg_tempo_map_coordinates_and_tracking")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -2481,4 +2596,5 @@ if __name__ == "__main__":
     test_p0_daw_adapter_timelines()
     test_p1_structure_edges_confidence_and_clustering()
     test_p1_native_marker_writing_all_daws()
-    print("\nALL 30 TESTS PASSED!")
+    test_bg_tempo_map_coordinates_and_tracking()
+    print("\nALL 31 TESTS PASSED!")

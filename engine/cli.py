@@ -231,6 +231,7 @@ def main():
             sections_out = None
             struct_warnings: list[str] = []
             arrangement_mode = "aligned_stems"
+            tempo_map_summary: dict = {}
             if req.get("include_structure") and wav_paths:
                 track_meta = req.get("track_meta")
                 struct_inputs = track_meta if track_meta else wav_paths
@@ -239,6 +240,7 @@ def main():
                 sections_out = [s.to_dict() for s in st_res.sections]
                 struct_warnings = list(st_res.warnings)
                 arrangement_mode = st_res.arrangement_mode
+                tempo_map_summary = dict(st_res.tempo_map_summary or {})
             _emit(
                 {
                     "type": "result",
@@ -256,12 +258,15 @@ def main():
                         "sections": sections_out,
                         "arrangement_mode": arrangement_mode,
                         "structure_warnings": struct_warnings,
+                        "tempo_map_summary": tempo_map_summary,
                     },
                 }
             )
             return
 
         if args.command == "detect-structure":
+            from engine.dsp.structure import StructureConfig
+
             bpm_val = float(req.get("bpm") or 120.0)
             ts_num = int(req.get("time_sig_num") or 4)
             ts_den = int(req.get("time_sig_den") or 4)
@@ -279,6 +284,8 @@ def main():
                 items = tl_info.get("stems") or []
                 arrangement_mode = str(tl_info.get("arrangement_mode") or "source_audio_only")
                 warnings_out = list(tl_info.get("warnings") or [])
+            snap_mode = str(req.get("snap_mode") or "auto").strip().lower()
+            st_cfg = StructureConfig(snap_mode=snap_mode if snap_mode in ("auto", "off", "beat", "bar") else "auto")
             st_res = analyze_song_structure(
                 items,
                 bpm_val,
@@ -286,6 +293,7 @@ def main():
                 ts_den,
                 arrangement_mode=arrangement_mode,
                 extra_warnings=warnings_out,
+                config=st_cfg,
             )
             sections = [s.to_dict() for s in st_res.sections]
             _emit({
@@ -297,6 +305,7 @@ def main():
                     "time_sig": f"{ts_num}/{ts_den}",
                     "arrangement_mode": st_res.arrangement_mode,
                     "warnings": st_res.warnings,
+                    "tempo_map_summary": st_res.tempo_map_summary,
                 },
             })
             return

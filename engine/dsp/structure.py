@@ -22,7 +22,22 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from engine.core.classifier import classify_track
-from engine.dsp.timeline import CANONICAL_SR, AudioRegion, bus_role, read_stem_canonical_bars
+from engine.dsp.beat_grid import (
+    TempoMap,
+    beat_position_to_bar_beat,
+    beat_position_to_time,
+    build_constant_tempo_map,
+    estimate_background_tempo_map,
+    get_bar_time_spans,
+    time_to_beat_position,
+)
+from engine.dsp.timeline import (
+    CANONICAL_SR,
+    AudioRegion,
+    bus_role,
+    read_stems_canonical_session,
+    slice_stream_by_spans,
+)
 
 SECTION_COLORS: dict[str, str] = {
     "INTRO": "#64748B",
@@ -77,6 +92,11 @@ class StructureConfig:
     ssm_max_bars: int = 320
     ssm_band_radius: int = 32
     abstain_low_confidence: bool = True
+    enable_adaptive_tempo_grid: bool = True
+    snap_mode: str = "auto"  # "auto" | "off" | "beat" | "bar"
+    snap_tolerance_ms: float = 550.0
+    cont_window_sec: float = 1.0
+    cont_hop_sec: float = 0.25
 
 
 @dataclass
@@ -96,8 +116,18 @@ class SongSection:
     cluster_id: int = -1
     source: str = "detected"
     boundary_offset_sec: float = 0.0
+    raw_start_sec: Optional[float] = None
+    raw_end_sec: Optional[float] = None
+    snap_mode: str = "bar"
+    snap_delta_ms: float = 0.0
+    start_beat_qn: float = 0.0
+    end_beat_qn: float = 0.0
+    offset_from_nearest_beat_ms: float = 0.0
+    tempo_map_confidence: float = 1.0
 
     def to_dict(self) -> dict[str, Any]:
+        r_start = self.start_sec if self.raw_start_sec is None else self.raw_start_sec
+        r_end = self.end_sec if self.raw_end_sec is None else self.raw_end_sec
         return {
             "label": self.label,
             "start_bar": int(self.start_bar),
@@ -114,6 +144,14 @@ class SongSection:
             "cluster_id": int(self.cluster_id),
             "source": str(self.source or "detected"),
             "boundary_offset_sec": round(float(self.boundary_offset_sec), 4),
+            "raw_start_sec": round(float(r_start), 4),
+            "raw_end_sec": round(float(r_end), 4),
+            "snap_mode": str(self.snap_mode or "bar"),
+            "snap_delta_ms": round(float(self.snap_delta_ms), 2),
+            "start_beat_qn": round(float(self.start_beat_qn), 4),
+            "end_beat_qn": round(float(self.end_beat_qn), 4),
+            "offset_from_nearest_beat_ms": round(float(self.offset_from_nearest_beat_ms), 2),
+            "tempo_map_confidence": round(float(self.tempo_map_confidence), 4),
         }
 
 
@@ -129,6 +167,7 @@ class StructureAnalysisResult:
     active_end_bar: int = 0
     boundary_scores: list[float] = field(default_factory=list)
     cluster_assignments: list[int] = field(default_factory=list)
+    tempo_map_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -142,6 +181,7 @@ class StructureAnalysisResult:
             "active_end_bar": int(self.active_end_bar),
             "boundary_scores": [round(float(x), 4) for x in self.boundary_scores],
             "cluster_assignments": list(self.cluster_assignments),
+            "tempo_map_summary": dict(self.tempo_map_summary),
         }
 
 
@@ -364,6 +404,110 @@ def _zscore_series(vals: list[float], s0: int, s1: int, clamp: float = 2.5) -> l
 
 
 # ---------------------------------------------------------------------------
+# Pass A: Overlapping Continuous-Time Feature & Novelty Timeline (O(T))
+# ---------------------------------------------------------------------------
+
+
+def compute_continuous_novelty(
+    session: dict[str, Any],
+    cfg: StructureConfig,
+) -> tuple[list[float], list[float]]:
+    """
+    Compute overlapping continuous-time novelty (default 1.0s window / 0.25s hop)
+    with explicit frame center timestamps in absolute seconds. Runs in O(T) time.
+    """
+    mix_stream = session["mix_stream"]
+    sr = int(session["canonical_sr"])
+    n_tot = len(mix_stream)
+    win_n = max(1, int(round(cfg.cont_window_sec * sr)))
+    hop_n = max(1, int(round(cfg.cont_hop_sec * sr)))
+    if n_tot < win_n + hop_n:
+        return [], []
+
+    n_frames = (n_tot - win_n) // hop_n + 1
+    times_sec: list[float] = []
+    frame_vecs: list[list[float]] = []
+
+    # Fast 4-band log-RMS + RMS per overlapping 1.0s window (subsampled 4x -> 2000 Hz for speed)
+    two_pi_fs = 2.0 * math.pi / (sr * 0.25)
+    a1 = 1.0 - math.exp(-two_pi_fs * 180.0)
+    a2 = 1.0 - math.exp(-two_pi_fs * 650.0)
+    a3 = 1.0 - math.exp(-two_pi_fs * 1800.0)
+
+    stem_envs = session["stem_env_100ms"]
+    env_hop = float(session["env_hop_sec"])
+    n_stems = len(stem_envs)
+
+    for fi in range(n_frames):
+        s0 = fi * hop_n
+        s1 = s0 + win_n
+        t_c = (s0 + 0.5 * win_n) / float(sr)
+        times_sec.append(t_c)
+
+        seg = mix_stream[s0:s1:4]
+        l1 = l2 = l3 = 0.0
+        e1 = e2 = e3 = e4 = 0.0
+        for x in seg:
+            l1 += a1 * (x - l1)
+            l2 += a2 * (x - l2)
+            l3 += a3 * (x - l3)
+            b1 = l1
+            b2 = l2 - l1
+            b3 = l3 - l2
+            b4 = x - l3
+            e1 += b1 * b1
+            e2 += b2 * b2
+            e3 += b3 * b3
+            e4 += b4 * b4
+        inv_n = 1.0 / float(max(1, len(seg)))
+        tot_db = 10.0 * math.log10(max((e1 + e2 + e3 + e4) * inv_n, 1e-10))
+        b_dbs = [10.0 * math.log10(max(e * inv_n, 1e-10)) for e in (e1, e2, e3, e4)]
+
+        # Include mean stem envelope level in this continuous window
+        eh0 = max(0, int((s0 / float(sr)) / env_hop))
+        eh1 = max(eh0 + 1, int((s1 / float(sr)) / env_hop))
+        act_cnt = 0.0
+        for st_e in stem_envs:
+            sl = st_e[eh0:min(len(st_e), eh1)]
+            if sl and (sum(sl) / len(sl)) > -55.0:
+                act_cnt += 1.0
+        dens = (act_cnt / float(max(1, n_stems))) * 12.0
+        frame_vecs.append([tot_db] + b_dbs + [dens])
+
+    # Multi-scale left-vs-right contrast novelty (+/-1.5s and +/-3.0s)
+    r_short = max(1, int(round(1.5 / cfg.cont_hop_sec)))
+    r_long = max(2, int(round(3.0 / cfg.cont_hop_sec)))
+    dim = len(frame_vecs[0])
+    pref = [[0.0] * dim for _ in range(n_frames + 1)]
+    for i in range(n_frames):
+        pi = pref[i]
+        pn = pref[i + 1]
+        vi = frame_vecs[i]
+        for d in range(dim):
+            pn[d] = pi[d] + vi[d]
+
+    raw_nov = [0.0] * n_frames
+    for i in range(r_short, n_frames - r_short):
+        def _diff(rad: int) -> float:
+            l0 = max(0, i - rad)
+            r1 = min(n_frames, i + rad)
+            nl = float(max(1, i - l0))
+            nr = float(max(1, r1 - i))
+            tot = 0.0
+            for d in range(dim):
+                ml = (pref[i][d] - pref[l0][d]) / nl
+                mr = (pref[r1][d] - pref[i][d]) / nr
+                tot += abs(mr - ml)
+            return tot / float(dim)
+
+        raw_nov[i] = 0.55 * _diff(r_short) + 0.45 * _diff(r_long)
+
+    mx = max(raw_nov) if raw_nov else 1.0
+    scale = max(mx, 2.0)
+    return times_sec, [min(1.0, v / scale) for v in raw_nov]
+
+
+# ---------------------------------------------------------------------------
 # Stage 1: Feature Extraction & Non-Destructive Tail Handling
 # ---------------------------------------------------------------------------
 
@@ -418,59 +562,62 @@ def extract_bar_features(
     if not normalized_items:
         return None
 
-    eff_sr_ref = float(cfg.canonical_sr)
-    stem_bars_db: list[list[float]] = []
-    stem_core_db: list[list[float]] = []
-    stem_roles: list[str] = []
-    mix_bars: list[list[float]] = []
-    warnings: list[str] = []
-    sample_rates_seen: set[int] = set()
-    max_bars = 0
-
-    for item in normalized_items:
-        b_db, b_samp, meta = read_stem_canonical_bars(
-            item["wav_path"],
-            bar_sec,
-            regions=item["regions"] or None,
-            canonical_sr=cfg.canonical_sr,
-        )
-        for w in meta.get("warnings") or []:
-            if w not in warnings:
-                warnings.append(w)
-        if meta.get("sr"):
-            sample_rates_seen.add(int(meta["sr"]))
-        if not b_db:
-            continue
-        stem_bars_db.append(b_db)
-        stem_core_db.append([_stem_core_db(s) for s in b_samp])
-        stem_roles.append(_bus_role(item["bus"], item["name"]))
-        if len(b_db) > max_bars:
-            max_bars = len(b_db)
-        while len(mix_bars) < len(b_samp):
-            mix_bars.append([])
-        for bi, samp in enumerate(b_samp):
-            if not mix_bars[bi]:
-                mix_bars[bi] = list(samp)
-            else:
-                mb = mix_bars[bi]
-                ml = min(len(mb), len(samp))
-                for k in range(ml):
-                    mb[k] += samp[k]
-                if len(samp) > ml:
-                    mb.extend(samp[ml:])
-
-    n_stems = len(stem_bars_db)
-    if n_stems == 0 or max_bars == 0:
+    session = read_stems_canonical_session(normalized_items, canonical_sr=cfg.canonical_sr)
+    if session["n_stems"] == 0 or session["total_samples"] <= 0:
         return None
 
-    if len(sample_rates_seen) > 1:
-        warnings.append(f"Mixed sample rates ({sorted(sample_rates_seen)}) normalized to {cfg.canonical_sr} Hz.")
+    eff_sr_ref = float(cfg.canonical_sr)
+    warnings = list(session["warnings"])
+    dur_sec = float(session["total_duration_sec"])
 
-    for s_db, c_db in zip(stem_bars_db, stem_core_db):
-        if len(s_db) < max_bars:
-            pad_len = max_bars - len(s_db)
-            s_db.extend([-100.0] * pad_len)
-            c_db.extend([-100.0] * pad_len)
+    # Pass A: Background adaptive beat/downbeat/tempo-map + continuous-time novelty
+    if cfg.enable_adaptive_tempo_grid:
+        tempo_map = estimate_background_tempo_map(
+            session["mix_stream"],
+            session["role_streams"],
+            bpm,
+            time_sig_num,
+            time_sig_den,
+            duration_sec=dur_sec,
+            sr=cfg.canonical_sr,
+        )
+        for w in tempo_map.warnings:
+            if w not in warnings:
+                warnings.append(w)
+    else:
+        tempo_map = build_constant_tempo_map(bpm, dur_sec, time_sig_num, time_sig_den, source="daw_map", confidence=0.85)
+
+    cont_times_sec, cont_novelty = compute_continuous_novelty(session, cfg)
+
+    # Pass B: Slice canonical mix & per-stem envelopes along variable-grid bar_spans
+    bar_spans = get_bar_time_spans(tempo_map)
+    if not bar_spans:
+        return None
+    mix_bars = slice_stream_by_spans(session["mix_stream"], bar_spans, sr=cfg.canonical_sr)
+    max_bars = len(bar_spans)
+    n_stems = session["n_stems"]
+    stem_roles = session["stem_roles"]
+    env_hop = float(session["env_hop_sec"])
+
+    stem_bars_db: list[list[float]] = []
+    stem_core_db: list[list[float]] = []
+    for st_env in session["stem_env_100ms"]:
+        s_bars: list[float] = []
+        s_core: list[float] = []
+        n_e = len(st_env)
+        for b_s, b_e in bar_spans:
+            i0 = max(0, min(n_e - 1, int(math.floor(b_s / env_hop))))
+            i1 = max(i0 + 1, min(n_e, int(math.ceil(b_e / env_hop))))
+            sub = st_env[i0:i1]
+            # Power average in linear domain for accurate bar RMS dB
+            lin_mean = sum(10.0 ** (max(-95.0, d) / 10.0) for d in sub) / float(max(1, len(sub)))
+            s_bars.append(10.0 * math.log10(max(lin_mean, 1e-10)))
+            c_hi = max(i0 + 1, i0 + max(1, (3 * (i1 - i0)) // 4))
+            sub_c = st_env[i0:c_hi]
+            lin_c = sum(10.0 ** (max(-95.0, d) / 10.0) for d in sub_c) / float(max(1, len(sub_c)))
+            s_core.append(10.0 * math.log10(max(lin_c, 1e-10)))
+        stem_bars_db.append(s_bars)
+        stem_core_db.append(s_core)
 
     # Per-stem active threshold based on 75th percentile of core dB
     stem_thresh: list[float] = []
@@ -671,6 +818,10 @@ def extract_bar_features(
         "z_roles": z_roles,
         "bar_vecs": bar_vecs,
         "warnings": warnings,
+        "tempo_map": tempo_map,
+        "bar_spans": bar_spans,
+        "cont_times_sec": cont_times_sec,
+        "cont_novelty": cont_novelty,
     }
 
 
@@ -821,9 +972,21 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
         c_jump = max(0.0, 1.0 - _cosine_sim(lc, rc))
 
         if is_single_mix:
-            raw_nov[b] = 1.9 * cb + 1.5 * spec_chg + 0.65 * edge_dist + 0.35 * db_impact + 0.55 * c_jump
+            nov_val = 1.9 * cb + 1.5 * spec_chg + 0.65 * edge_dist + 0.35 * db_impact + 0.55 * c_jump
         else:
-            raw_nov[b] = 1.6 * cb + 1.45 * stem_chg + 0.85 * spec_chg + 0.45 * edge_dist + 0.25 * db_impact + 0.45 * c_jump
+            nov_val = 1.6 * cb + 1.45 * stem_chg + 0.85 * spec_chg + 0.45 * edge_dist + 0.25 * db_impact + 0.45 * c_jump
+
+        # Pass A continuous-time novelty reinforcement around bar boundary
+        ct = feat.get("cont_times_sec") or []
+        cn = feat.get("cont_novelty") or []
+        b_spans = feat.get("bar_spans") or []
+        if ct and cn and b < len(b_spans):
+            t_b = b_spans[b][0]
+            half_w = max(0.35, 0.40 * feat["bar_sec"])
+            c_pk = max((cn[k] for k, t in enumerate(ct) if abs(t - t_b) <= half_w), default=0.0)
+            nov_val += 0.35 * c_pk
+
+        raw_nov[b] = nov_val
 
     max_nov = max(raw_nov) if raw_nov else 1.0
     nov_scale = max(max_nov, 1.35)
@@ -1535,19 +1698,107 @@ def label_sections(
         else:
             merged.append(dict(s))
 
+    b_spans = feat.get("bar_spans") or []
+    tmap: TempoMap = feat["tempo_map"]
+    ct = feat.get("cont_times_sec") or []
+    cn = feat.get("cont_novelty") or []
+    snap_mode_req = (cfg.snap_mode or "auto").strip().lower()
+    tol_sec = max(0.05, cfg.snap_tolerance_ms / 1000.0)
+
+    def _bar_start_t(b_idx: int) -> float:
+        if b_idx < len(b_spans):
+            return float(b_spans[b_idx][0])
+        if b_spans:
+            return float(b_spans[-1][1]) + max(0, b_idx - len(b_spans)) * bar_sec
+        return float(b_idx) * bar_sec
+
+    def _bar_end_t(b_idx: int) -> float:
+        if b_idx > 0 and b_idx - 1 < len(b_spans):
+            return float(b_spans[b_idx - 1][1])
+        return _bar_start_t(b_idx)
+
+    # First compute nominal bar-boundary times, then refine internal boundaries with Pass A continuous novelty
+    raw_bounds: list[float] = [_bar_start_t(merged[0]["s"])]
+    for k in range(1, len(merged)):
+        t_nom = _bar_start_t(merged[k]["s"])
+        t_raw = t_nom
+        if ct and cn and cfg.enable_adaptive_tempo_grid:
+            search_w = max(0.45, 0.50 * bar_sec)
+            cands = [(cn[ci], ct[ci]) for ci in range(len(ct)) if abs(ct[ci] - t_nom) <= search_w]
+            if cands:
+                best_nv, best_ct = max(cands, key=lambda x: x[0])
+                at_nom = max((cn[ci] for ci in range(len(ct)) if abs(ct[ci] - t_nom) <= 0.25), default=0.0)
+                # Only shift away from barline when continuous peak is clearly sharper (> +0.25) & > 0.25s off-bar
+                if abs(best_ct - t_nom) > 0.25 and best_nv >= at_nom + 0.25:
+                    t_raw = best_ct
+        raw_bounds.append(max(raw_bounds[-1] + 0.10, t_raw))
+    raw_bounds.append(max(raw_bounds[-1] + 0.10, _bar_end_t(merged[-1]["e"])))
+
     sections: list[SongSection] = []
-    for s in merged:
-        sb = int(s["s"]) + 1
-        eb = max(sb + 1, int(s["e"]) + 1)
-        ss = float(s["s"]) * bar_sec
-        es = max(ss + 0.05, float(s["e"]) * bar_sec)
+    snapped_starts: list[float] = []
+    snap_modes_used: list[str] = []
+    snap_deltas_ms: list[float] = []
+    beat_qns: list[float] = []
+    beat_offsets_ms: list[float] = []
+
+    for k in range(len(merged)):
+        t_raw = raw_bounds[k]
+        q_raw = time_to_beat_position(t_raw, tmap)
+        t_bar_near = _bar_start_t(merged[k]["s"])
+        q_near_beat = round(q_raw)
+        t_beat_near = beat_position_to_time(q_near_beat, tmap)
+        off_beat_ms = (t_raw - t_beat_near) * 1000.0
+
+        t_snap = t_raw
+        used_mode = "off"
+        if snap_mode_req == "off":
+            t_snap = t_raw
+            used_mode = "off"
+        elif snap_mode_req == "beat":
+            if tmap.global_confidence >= 0.45 and abs(t_beat_near - t_raw) <= tol_sec:
+                t_snap = t_beat_near
+                used_mode = "beat"
+        elif snap_mode_req == "bar":
+            if tmap.global_confidence >= 0.45 and abs(t_bar_near - t_raw) <= tol_sec:
+                t_snap = t_bar_near
+                used_mode = "bar"
+        else:  # "auto"
+            if tmap.global_confidence >= 0.45 and abs(t_bar_near - t_raw) <= tol_sec:
+                t_snap = t_bar_near
+                used_mode = "bar"
+            elif tmap.global_confidence >= 0.45 and abs(t_beat_near - t_raw) <= tol_sec * 0.65:
+                t_snap = t_beat_near
+                used_mode = "beat"
+
+        if snapped_starts and t_snap <= snapped_starts[-1] + 0.05:
+            t_snap = max(t_raw, snapped_starts[-1] + 0.05)
+        snapped_starts.append(t_snap)
+        snap_modes_used.append(used_mode)
+        snap_deltas_ms.append((t_snap - t_raw) * 1000.0)
+        beat_qns.append(time_to_beat_position(t_snap, tmap))
+        beat_offsets_ms.append(off_beat_ms)
+
+    end_t_final = max(snapped_starts[-1] + 0.05, raw_bounds[-1])
+    end_q_final = time_to_beat_position(end_t_final, tmap)
+
+    for k, s in enumerate(merged):
+        ss = snapped_starts[k]
+        es = snapped_starts[k + 1] if k + 1 < len(merged) else end_t_final
+        r_ss = raw_bounds[k]
+        r_es = raw_bounds[k + 1]
+        q_s = beat_qns[k]
+        q_e = beat_qns[k + 1] if k + 1 < len(merged) else end_q_final
+        sb_map, _ = beat_position_to_bar_beat(q_s, tmap)
+        eb_map, _ = beat_position_to_bar_beat(max(q_s + 0.5, q_e), tmap)
+        sb = max(1, sb_map) if tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08 else (int(s["s"]) + 1)
+        eb = max(sb + 1, eb_map) if tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08 else max(sb + 1, int(s["e"]) + 1)
         sections.append(
             SongSection(
                 label=s["label"],
                 start_bar=sb,
                 end_bar=eb,
                 start_sec=ss,
-                end_sec=es,
+                end_sec=max(ss + 0.05, es),
                 color_hex=section_color_for(s["label"]),
                 energy=s["energy"],
                 stem_density=s["density"],
@@ -1558,6 +1809,14 @@ def label_sections(
                 cluster_id=int(s["cluster_id"]),
                 source="detected",
                 boundary_offset_sec=float(s["boundary_offset_sec"]),
+                raw_start_sec=r_ss,
+                raw_end_sec=max(r_ss + 0.05, r_es),
+                snap_mode=snap_modes_used[k],
+                snap_delta_ms=snap_deltas_ms[k],
+                start_beat_qn=q_s,
+                end_beat_qn=q_e,
+                offset_from_nearest_beat_ms=beat_offsets_ms[k],
+                tempo_map_confidence=tmap.global_confidence,
             )
         )
     return sections
@@ -1648,6 +1907,7 @@ def analyze_song_structure(
     clusters, seg_cluster = group_sections(seg_infos, cfg)
     sections = label_sections(seg_infos, clusters, seg_cluster, feat, cfg)
 
+    tmap_summary = feat["tempo_map"].to_summary_dict() if feat.get("tempo_map") else {}
     return StructureAnalysisResult(
         sections=sections,
         arrangement_mode=eff_mode,
@@ -1659,6 +1919,7 @@ def analyze_song_structure(
         active_end_bar=feat["n_bars"],
         boundary_scores=[round(float(s.boundary_confidence), 4) for s in sections],
         cluster_assignments=[int(s.cluster_id) for s in sections],
+        tempo_map_summary=tmap_summary,
     )
 
 

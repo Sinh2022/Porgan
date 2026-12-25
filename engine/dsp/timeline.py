@@ -532,6 +532,218 @@ def read_stem_canonical_bars(
         return [], [], meta
 
 
+def _add_into_stream(dst: array.array, offset: int, src: list[float], gain: float = 1.0) -> None:
+    """Add src * gain into float32 array.array dst starting at sample index offset, growing if needed."""
+    end_idx = offset + len(src)
+    cur_len = len(dst)
+    if end_idx > cur_len:
+        dst.extend([0.0] * (end_idx - cur_len))
+    if gain == 1.0:
+        for k, v in enumerate(src):
+            dst[offset + k] += v
+    else:
+        for k, v in enumerate(src):
+            dst[offset + k] += v * gain
+
+
+def read_stems_canonical_session(
+    normalized_items: list[dict[str, Any]],
+    canonical_sr: int = CANONICAL_SR,
+    chunk_sec: float = 2.0,
+) -> dict[str, Any]:
+    """
+    Single-pass canonical WAV/AudioRegion reader returning:
+    - mix_stream: array('f') summed canonical mono mix at canonical_sr
+    - role_streams: dict[role, array('f')] summed per-role mono streams
+    - stem_env_100ms: list[list[float]] per-stem overlapping 200ms-window / 100ms-hop RMS dB
+    - stem_roles: list[str]
+    - total_duration_sec: float
+    - sample_rates_seen: set[int]
+    - warnings: list[str]
+    """
+    mix_stream = array.array("f")
+    role_streams: dict[str, array.array] = {}
+    stem_env_100ms: list[list[float]] = []
+    stem_roles: list[str] = []
+    warnings: list[str] = []
+    sample_rates_seen: set[int] = set()
+    max_samples = 0
+
+    hop_s = 0.10
+    hop_canon = max(1, int(round(hop_s * canonical_sr)))
+    mul = operator.mul
+
+    def _chunk_100ms_sq(samples: list[float], n_hops: int) -> list[float]:
+        out_sq = [0.0] * n_hops
+        ns = len(samples)
+        for h in range(n_hops):
+            i0 = h * hop_canon
+            if i0 >= ns:
+                break
+            i1 = min(ns, i0 + hop_canon)
+            sub = samples[i0:i1]
+            out_sq[h] = sum(map(mul, sub, sub)) / float(max(1, i1 - i0))
+        return out_sq
+
+    for item in normalized_items:
+        wp = item["wav_path"]
+        resolved_path = ensure_readable_wav(wp) or wp
+        regions: list[AudioRegion] = item.get("regions") or []
+        role = bus_role(item.get("bus", ""), item.get("name", ""))
+
+        try:
+            with open(resolved_path, "rb") as f:
+                parsed = _parse_wav_header(f)
+                if parsed is None:
+                    warnings.append(f"Invalid or unsupported WAV header: {os.path.basename(wp)}")
+                    continue
+                afmt, nch, sr, ba, bps, data_off, data_sz = parsed
+                total_frames = data_sz // ba
+                if total_frames <= 0 or sr <= 0:
+                    warnings.append(f"Zero-frame WAV skipped: {os.path.basename(wp)}")
+                    continue
+                sample_rates_seen.add(int(sr))
+
+                any_phase_cancel = False
+                hop_sq_map: dict[int, float] = {}
+                stem_max_samp = 0
+
+                if role not in role_streams:
+                    role_streams[role] = array.array("f")
+                r_stream = role_streams[role]
+
+                if regions:
+                    active_regs = [r for r in regions if (not r.muted) and r.end_sec > r.start_sec + 1e-4]
+                    if not active_regs:
+                        continue
+                    for reg in active_regs:
+                        stretch = reg.stretch_ratio if reg.stretch_ratio > 0.05 else 1.0
+                        reg_dur = reg.end_sec - reg.start_sec
+                        pos = 0.0
+                        while pos < reg_dur - 1e-5:
+                            seg_dur = min(chunk_sec, reg_dur - pos)
+                            tl_s = reg.start_sec + pos
+                            src_s = max(0.0, reg.source_offset_sec + pos * stretch)
+                            src_e = max(src_s, reg.source_offset_sec + (pos + seg_dur) * stretch)
+                            sf0 = max(0, min(total_frames, int(round(src_s * sr))))
+                            sf1 = max(sf0, min(total_frames, int(round(src_e * sr))))
+                            if sf1 <= sf0:
+                                pos += seg_dur
+                                continue
+                            f.seek(data_off + sf0 * ba)
+                            chunk = f.read((sf1 - sf0) * ba)
+                            dst_off = max(0, int(round(tl_s * canonical_sr)))
+                            tgt_n = max(1, int(round(seg_dur * canonical_sr)))
+                            resamp, p_cancel = decode_downmix_resample_chunk(
+                                chunk, afmt, nch, ba, bps, sr, canonical_sr, target_n=tgt_n
+                            )
+                            if p_cancel:
+                                any_phase_cancel = True
+                            if resamp:
+                                g = float(reg.gain_linear)
+                                _add_into_stream(mix_stream, dst_off, resamp, gain=g)
+                                _add_into_stream(r_stream, dst_off, resamp, gain=g)
+                                h0 = dst_off // hop_canon
+                                nh = max(1, (len(resamp) + hop_canon - 1) // hop_canon)
+                                sqs = _chunk_100ms_sq(resamp, nh)
+                                g2 = g * g
+                                for k, sqv in enumerate(sqs):
+                                    if sqv > 0.0:
+                                        hop_sq_map[h0 + k] = hop_sq_map.get(h0 + k, 0.0) + sqv * g2
+                            stem_max_samp = max(stem_max_samp, dst_off + tgt_n)
+                            pos += seg_dur
+                else:
+                    dur_sec = total_frames / float(sr)
+                    n_chunks = max(1, int(math.ceil(dur_sec / chunk_sec)))
+                    for ci in range(n_chunks):
+                        t0 = ci * chunk_sec
+                        t1 = min(dur_sec, (ci + 1) * chunk_sec)
+                        sf0 = max(0, min(total_frames, int(round(t0 * sr))))
+                        sf1 = max(sf0, min(total_frames, int(round(t1 * sr))))
+                        if sf1 <= sf0:
+                            break
+                        f.seek(data_off + sf0 * ba)
+                        chunk = f.read((sf1 - sf0) * ba)
+                        dst_off = int(round(t0 * canonical_sr))
+                        tgt_n = max(1, int(round((t1 - t0) * canonical_sr)))
+                        resamp, p_cancel = decode_downmix_resample_chunk(
+                            chunk, afmt, nch, ba, bps, sr, canonical_sr, target_n=tgt_n
+                        )
+                        if p_cancel:
+                            any_phase_cancel = True
+                        if resamp:
+                            _add_into_stream(mix_stream, dst_off, resamp, gain=1.0)
+                            _add_into_stream(r_stream, dst_off, resamp, gain=1.0)
+                            h0 = dst_off // hop_canon
+                            nh = max(1, (len(resamp) + hop_canon - 1) // hop_canon)
+                            sqs = _chunk_100ms_sq(resamp, nh)
+                            for k, sqv in enumerate(sqs):
+                                if sqv > 0.0:
+                                    hop_sq_map[h0 + k] = hop_sq_map.get(h0 + k, 0.0) + sqv
+                        stem_max_samp = max(stem_max_samp, dst_off + tgt_n)
+
+                if any_phase_cancel:
+                    w_msg = f"Phase-inverted stereo detected on {os.path.basename(wp)}; Side energy preserved."
+                    if w_msg not in warnings:
+                        warnings.append(w_msg)
+
+                if stem_max_samp <= 0:
+                    continue
+                max_samples = max(max_samples, stem_max_samp)
+                # Build exact 100ms-hop RMS dB envelope (no cross-bar energy bleed at barlines)
+                n_env = max(1, (stem_max_samp + hop_canon - 1) // hop_canon)
+                env_db = [-100.0] * n_env
+                for k in range(n_env):
+                    mean_sq = hop_sq_map.get(k, 0.0)
+                    if mean_sq > 1e-12:
+                        env_db[k] = 10.0 * math.log10(mean_sq)
+                stem_env_100ms.append(env_db)
+                stem_roles.append(role)
+        except OSError:
+            warnings.append(f"Could not read WAV file: {os.path.basename(wp)}")
+            continue
+
+    # Pad mix_stream and role_streams to max_samples
+    if len(mix_stream) < max_samples:
+        mix_stream.extend([0.0] * (max_samples - len(mix_stream)))
+    for r_arr in role_streams.values():
+        if len(r_arr) < max_samples:
+            r_arr.extend([0.0] * (max_samples - len(r_arr)))
+
+    if len(sample_rates_seen) > 1:
+        warnings.append(f"Mixed sample rates ({sorted(sample_rates_seen)}) normalized to {canonical_sr} Hz.")
+
+    return {
+        "canonical_sr": canonical_sr,
+        "mix_stream": mix_stream,
+        "role_streams": role_streams,
+        "stem_env_100ms": stem_env_100ms,
+        "env_hop_sec": hop_s,
+        "env_win_sec": 0.20,
+        "stem_roles": stem_roles,
+        "n_stems": len(stem_roles),
+        "total_samples": max_samples,
+        "total_duration_sec": max_samples / float(max(1, canonical_sr)),
+        "sample_rates_seen": sample_rates_seen,
+        "warnings": warnings,
+    }
+
+
+def slice_stream_by_spans(
+    stream: array.array,
+    spans: list[tuple[float, float]],
+    sr: int = CANONICAL_SR,
+) -> list[list[float]]:
+    """Slice a canonical float stream into bar buffers along [(t_start, t_end), ...]."""
+    n_tot = len(stream)
+    out: list[list[float]] = []
+    for t0, t1 in spans:
+        i0 = max(0, min(n_tot, int(round(t0 * sr))))
+        i1 = max(i0, min(n_tot, int(round(t1 * sr))))
+        out.append(list(stream[i0:i1]) if i1 > i0 else [])
+    return out
+
+
 def extract_project_timeline(in_path: str, group_vocals: bool = True) -> dict[str, Any]:
     """
     Unified DAW arrangement timeline extractor.
