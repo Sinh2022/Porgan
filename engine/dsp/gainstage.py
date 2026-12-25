@@ -989,6 +989,13 @@ def analyze_project_gain_staging(
             if tc.get("wav_path"):
                 clip_spans_by_wav[os.path.normcase(os.path.abspath(tc["wav_path"]))] = tc["spans"]
 
+    for item in wav_items:
+        norm_p = os.path.normcase(os.path.abspath(item["wav_path"]))
+        sp = clip_spans_by_wav.get(norm_p)
+        if sp:
+            item["clip_spans"] = sp
+    used_timeline_spans = any(it.get("clip_spans") for it in wav_items)
+
     origins = [
         cs - coff
         for spans in clip_spans_by_wav.values()
@@ -1003,7 +1010,7 @@ def analyze_project_gain_staging(
         sections = _sections_from_override(sections_override, bpm, ts_num, ts_den)
     else:
         sections = detect_song_structure(wav_items, bpm, ts_num, ts_den)
-        if timeline_origin_sec > 0.0:
+        if not used_timeline_spans and timeline_origin_sec > 0.0:
             bar_sec = (60.0 / max(20.0, bpm)) * max(1, ts_num) * (4.0 / max(1, ts_den))
             for s in sections:
                 s.start_sec = round(s.start_sec + timeline_origin_sec, 4)

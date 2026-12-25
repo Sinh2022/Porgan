@@ -628,6 +628,24 @@ def _make_fade_obj(is_fade_in: bool, fade_samples: float, fade_state: dict) -> b
     return ph + struct.pack(">Q", len(fade_body)) + fade_body
 
 
+def _extract_track_clip_spans(arch: bytes, objs: list, m_obj, wav_path: Optional[str]) -> list[tuple[float, float, float]]:
+    if not wav_path:
+        return []
+    from engine.dsp.silence import read_wav_metadata
+
+    meta = read_wav_metadata(wav_path)
+    sr = meta["sr"] if meta else 48000
+    maes = [o for o in objs if m_obj[2] <= o[0] and o[3] <= m_obj[3] and o[4] == "MAudioEvent"]
+    spans: list[tuple[float, float, float]] = []
+    for mae in maes:
+        st_sec, ln_samp, off_samp = struct.unpack(">ddd", arch[mae[2] + 2 : mae[2] + 26])
+        dur_s = max(0.0, ln_samp / float(sr))
+        off_s = max(0.0, off_samp / float(sr))
+        if dur_s > 0.05:
+            spans.append((st_sec, st_sec + dur_s, off_s))
+    return spans
+
+
 _FADE_CLASS_META = {
     "MFadeIn": ("fade_in_defined", _PH_FADE_IN),
     "MFadeOut": ("fade_out_defined", _PH_FADE_OUT),
@@ -1402,7 +1420,11 @@ def _sync_colors_already_grouped(
             nm, wp = _extract_clip_info_from_track(a_tgt, objs, m, in_path)
             tname = get_track_name(a_tgt, objs, m)
             if wp:
-                wav_items_ag.append({"wav_path": wp, "bus": track_bus_map.get(m[0], "FX BUS"), "name": tname or nm})
+                item_ag: dict = {"wav_path": wp, "bus": track_bus_map.get(m[0], "FX BUS"), "name": tname or nm}
+                sp_ag = _extract_track_clip_spans(a_tgt, objs, m, wp)
+                if sp_ag:
+                    item_ag["clip_spans"] = sp_ag
+                wav_items_ag.append(item_ag)
         if wav_items_ag:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_ag, bpm, ts_num, ts_den)]
 
@@ -1851,16 +1873,22 @@ def organize_cubase_nuendo(
     if markers_override is not None:
         markers_list = list(markers_override)
     elif detect_markers:
-        wav_items_for_struct = [
-            {"wav_path": wp, "bus": b.name, "name": nm}
-            for b in non_empty_buses
-            for _, nm, _, _, wp in buckets[b.name]
-            if wp
-        ] + [
-            {"wav_path": wp, "bus": "VOCAL BUS", "name": nm}
-            for _, nm, _, _, wp in ungrouped_vocals
-            if wp
-        ]
+        wav_items_for_struct = []
+        for b in non_empty_buses:
+            for _, nm, m_o, _, wp in buckets[b.name]:
+                if wp:
+                    it_s: dict = {"wav_path": wp, "bus": b.name, "name": nm}
+                    sp_s = _extract_track_clip_spans(a_tgt, objs, m_o, wp)
+                    if sp_s:
+                        it_s["clip_spans"] = sp_s
+                    wav_items_for_struct.append(it_s)
+        for _, nm, m_o, _, wp in ungrouped_vocals:
+            if wp:
+                it_s = {"wav_path": wp, "bus": "VOCAL BUS", "name": nm}
+                sp_s = _extract_track_clip_spans(a_tgt, objs, m_o, wp)
+                if sp_s:
+                    it_s["clip_spans"] = sp_s
+                wav_items_for_struct.append(it_s)
         if wav_items_for_struct:
             markers_list = [s.to_dict() for s in detect_song_structure(wav_items_for_struct, bpm, ts_num, ts_den)]
 

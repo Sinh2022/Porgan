@@ -1152,6 +1152,47 @@ def test_song_structure_detection():
             f"Duplicate adjacent labels in {mix_labels}"
         )
 
+        # Case 3: Uniform 32-bar BGM loop -> MUST collapse to 1 section, no hallucinated PRE/POST/BRIDGE/OUTRO
+        uni_mix = os.path.join(tmp, "UniformBGM.wav")
+        _write_synthetic_sectioned_wav(uni_mix, sr, bar_sec, [(0.35, 330.0)] * 32)
+        secs_uni = detect_song_structure([{"wav_path": uni_mix, "bus": "KEY BUS", "name": "UniformBGM"}], bpm=120.0)
+        assert len(secs_uni) == 1, f"Uniform loop should be 1 section, got {secs_uni}"
+        assert secs_uni[0].label == "VERSE", f"Uniform loop should be VERSE, got {secs_uni[0].label}"
+
+        # Case 4: Simple VERSE -> CHORUS -> VERSE -> FINAL CHORUS (no INTRO/PRE/POST/BRIDGE/OUTRO)
+        vc_mix = os.path.join(tmp, "VerseChorusOnly.wav")
+        _write_synthetic_sectioned_wav(
+            vc_mix, sr, bar_sec,
+            [(0.28, 330.0)] * 16 + [(0.55, 987.8)] * 16 + [(0.28, 330.0)] * 16 + [(0.58, 987.8)] * 16,
+        )
+        secs_vc = detect_song_structure([{"wav_path": vc_mix, "bus": "KEY BUS", "name": "VerseChorusOnly"}], bpm=120.0)
+        vc_labels = [s.label for s in secs_vc]
+        assert set(vc_labels) <= {"VERSE", "CHORUS", "FINAL CHORUS"}, f"Unexpected forced tags in {vc_labels}"
+        assert "VERSE" in vc_labels and any(l in ("CHORUS", "FINAL CHORUS") for l in vc_labels), vc_labels
+
+        # Case 5: No-Bridge Pop Song (INTRO -> VERSE -> CHORUS -> VERSE -> FINAL CHORUS -> OUTRO)
+        nb_mix = os.path.join(tmp, "NoBridgePop.wav")
+        _write_synthetic_sectioned_wav(
+            nb_mix, sr, bar_sec,
+            [(0.14, 220.0)] * 8 + [(0.28, 330.0)] * 16 + [(0.55, 987.8)] * 16
+            + [(0.28, 330.0)] * 16 + [(0.58, 987.8)] * 16 + [(0.14, 220.0)] * 8,
+        )
+        secs_nb = detect_song_structure([{"wav_path": nb_mix, "bus": "KEY BUS", "name": "NoBridgePop"}], bpm=120.0)
+        nb_labels = [s.label for s in secs_nb]
+        assert nb_labels[0] == "INTRO" and nb_labels[-1] == "OUTRO", f"Expected INTRO/OUTRO in {nb_labels}"
+        assert not ({"PRE", "POST", "BRIDGE"} & set(nb_labels)), f"Should not invent PRE/POST/BRIDGE in {nb_labels}"
+
+        # Case 6: Timeline clip_spans trimmed/rearranged (32-bar timeline at Bar 3..35 referencing 80-bar WAV)
+        long_wav = os.path.join(tmp, "LongWav.wav")
+        _write_synthetic_sectioned_wav(long_wav, sr, bar_sec, [(0.30, 330.0)] * 40 + [(0.55, 880.0)] * 40)
+        secs_tl = detect_song_structure(
+            [{"wav_path": long_wav, "bus": "WOODWINDS BUS", "name": "LongWav", "clip_spans": [(4.0, 68.0, 2.0)]}],
+            bpm=120.0,
+        )
+        assert secs_tl and secs_tl[0].start_bar == 3 and secs_tl[-1].end_bar <= 36, (
+            f"Timeline clip_spans bounds mismatch: {secs_tl}"
+        )
+
     print("[PASS] test_song_structure_detection")
 
 
@@ -2015,7 +2056,11 @@ def test_nuendo_multilane_automation_and_ppool_pointers():
             _, o_gs, _ = parse_arch_objects(a_gs)
             assert len([o for o in o_gs if o[4] == "MAudioTrackEvent"]) == 1
             assert len([o for o in o_gs if o[4] == "MAudioEvent"]) == 3
-            assert len([o for o in o_gs if o[4] == "MMarkerEvent"]) >= 7
+            mevs_gs = [o for o in o_gs if o[4] == "MMarkerEvent"]
+            assert len(mevs_gs) >= 1 and len(mevs_gs) <= 4
+            for mev in mevs_gs:
+                t_sec = struct.unpack(">d", a_gs[mev[2] + 4 + struct.unpack(">I", a_gs[mev[2] : mev[2] + 4])[0] + 6 : mev[2] + 4 + struct.unpack(">I", a_gs[mev[2] : mev[2] + 4])[0] + 14])[0]
+                assert 2.0 <= t_sec <= 68.0, f"Timeline marker out of Bar 3..35 range: {t_sec}s"
             # Verify multi-lane MAutomationNode points to its first MAutomationTrack
             mate_gs = [o for o in o_gs if o[4] == "MAudioTrackEvent"][0]
             man_gs = [o for o in o_gs if o[4] == "MAutomationNode" and mate_gs[2] <= o[0] < mate_gs[3]][0]
