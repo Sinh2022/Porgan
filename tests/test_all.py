@@ -1424,6 +1424,51 @@ def test_nuendo_markers_and_clip_gain_binary():
         _, cs_pa = cn.load_rif2_chunks(partial_after_npr)
         cn.validate_nuendo_arch(cs_pa[cn._find_chunk_indices(cs_pa)[0]][3], expected_clips=4)
 
+        # Regression: re-organize & gain-stage overwrite on an existing gain-staged .npr with updated markers
+        # (verifies FAttributes DEF inside replaced MMarkerTrackEvent is remapped & CLI organize ignores template_paths)
+        import json as _json
+        import subprocess as _subp
+        req_org = os.path.join(tmp, "reorg_req.json")
+        with open(req_org, "w", encoding="utf-8") as rf:
+            _json.dump({
+                "path": gs_npr,
+                "overwrite": True,
+                "detect_markers": True,
+                "template_paths": {},
+                "markers_override": [
+                    {"label": "INTRO", "start_sec": 0.0},
+                    {"label": "VERSE", "start_sec": 8.0},
+                    {"label": "FINAL CHORUS", "start_sec": 16.0},
+                ],
+                "silence_cfg": {"enabled": False},
+            }, rf)
+        cli_p = _subp.run(
+            [sys.executable, "-m", "engine.cli", "organize", "--request", req_org],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            capture_output=True, text=True, check=True,
+        )
+        cli_res = _json.loads([ln for ln in cli_p.stdout.splitlines() if '"type": "result"' in ln][-1])
+        assert cli_res["ok"] is True, f"CLI organize failed: {cli_res}"
+        _, cs_reorg = cn.load_rif2_chunks(gs_npr)
+        arch_reorg = cs_reorg[cn._find_chunk_indices(cs_reorg)[0]][3]
+        cn.validate_nuendo_arch(arch_reorg, expected_clips=3)
+        _, objs_reorg, _ = cn.parse_arch_objects(arch_reorg)
+        dec_reorg = _decode_nuendo_markers(arch_reorg, objs_reorg)
+        assert [x[0] for x in dec_reorg] == ["INTRO", "VERSE", "FINAL CHORUS"]
+
+        gs_re = apply_gain_staging_project(
+            gs_npr,
+            overwrite=True,
+            update_markers=True,
+            sections_override=[
+                {"label": "INTRO", "start_bar": 1, "end_bar": 9, "start_sec": 0.0, "end_sec": 16.0},
+                {"label": "CHORUS", "start_bar": 9, "end_bar": 17, "start_sec": 16.0, "end_sec": 32.0},
+            ],
+        )
+        assert gs_re["markers_written"] == 2
+        _, cs_gs2 = cn.load_rif2_chunks(gs_npr)
+        cn.validate_nuendo_arch(cs_gs2[cn._find_chunk_indices(cs_gs2)[0]][3], expected_clips=3)
+
     print("[PASS] test_nuendo_markers_and_clip_gain_binary")
 
 

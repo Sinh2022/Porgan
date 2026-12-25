@@ -444,6 +444,7 @@ def _build_marker_track_blob(
     markers: list[dict],
     target_base_offs: dict[str, int],
     prefix_defs: dict[str, int],
+    fattr_use_placeholder: bool = False,
 ) -> tuple[bytes, bool]:
     """
     Build a visible Nuendo/Cubase MMarkerTrackEvent ("SONG STRUCTURE") for MTrackList.
@@ -469,7 +470,7 @@ def _build_marker_track_blob(
             fattr_obj = (
                 struct.pack(">Q", 0x8000000000000000 | prefix_defs["FAttributes"])
                 if fattr_in_prefix
-                else _TAG_FATTR
+                else (_PH_FATTR_REF if fattr_use_placeholder else _TAG_FATTR)
             ) + struct.pack(">Q", 4) + b"\x00\x00\x00\x00"
         else:
             ev_hdr = _PH_MARKER_EV
@@ -514,7 +515,7 @@ def _build_marker_track_blob(
         if mtrk_in_prefix
         else _TAG_MMARKER_TRK
     )
-    return mt_hdr + struct.pack(">Q", len(mt_body)) + mt_body, (not fattr_in_prefix)
+    return mt_hdr + struct.pack(">Q", len(mt_body)) + mt_body, (not fattr_in_prefix and not fattr_use_placeholder)
 
 
 def _extract_nuendo_tempo_sig(arch: bytes, objs: list) -> tuple[float, int, int]:
@@ -2251,10 +2252,23 @@ def apply_gain_staging_nuendo(
     vcn_ref_bytes = _PH_VCN_PTR if vcn_def else b""
     vcn_old_conc = vcn_def[0][6] if vcn_def else None
 
+    existing_visible_mts = [
+        o for o in objs if o[4] == "MMarkerTrackEvent" and mtl_top[2] + 22 <= o[0] < old_mtl_end
+    ]
+    inline_mts_tail = [o for o in objs if o[0] >= old_mtl_end and o[4] == "MMarkerTrackEvent"]
+    replaced_mt_ranges = (
+        ([(existing_visible_mts[0][0], existing_visible_mts[0][3])] if existing_visible_mts else [])
+        + [(im[0], im[3]) for im in inline_mts_tail]
+    ) if (update_markers and markers) else []
+
     mate_def_conc_to_name = {
         o[6]: o[4]
         for o in objs
-        if o[5] == "DEF" and any(m[0] <= o[0] and o[3] <= m[3] for m in all_mates)
+        if o[5] == "DEF"
+        and (
+            any(m[0] <= o[0] and o[3] <= m[3] for m in all_mates)
+            or any(rs <= o[0] and o[3] <= re_ for rs, re_ in replaced_mt_ranges)
+        )
     }
     mate_ph_by_conc = {
         conc: struct.pack(">Q", 0x8000000000777800 + idx)
@@ -2328,10 +2342,6 @@ def apply_gain_staging_nuendo(
 
     # Optional Marker Track update inside MTrackList
     markers_written = 0
-    existing_visible_mts = [
-        o for o in objs if o[4] == "MMarkerTrackEvent" and mtl_top[2] + 22 <= o[0] < old_mtl_end
-    ]
-    inline_mts_tail = [o for o in objs if o[0] >= old_mtl_end and o[4] == "MMarkerTrackEvent"]
 
     promoted_ref_starts = _promote_orphaned_fade_defs(
         objs, mate_def_conc_to_name, fade_state, reps,
@@ -2341,7 +2351,20 @@ def apply_gain_staging_nuendo(
     emitted_fattr_def = False
 
     if update_markers and markers:
-        mt_blob, emitted_fattr_def = _build_marker_track_blob(markers, target_base_offs, prefix_defs)
+        mt_insert_pos = existing_visible_mts[0][0] if existing_visible_mts else ins_at_after_bases
+        fattr_before_mt = (
+            "FAttributes" not in prefix_defs
+            and any(
+                o[4] == "FAttributes" and o[5] == "DEF" and ins_at_after_bases <= o[0] < mt_insert_pos
+                for o in objs
+            )
+        )
+        mt_blob, emitted_fattr_def = _build_marker_track_blob(
+            markers,
+            target_base_offs,
+            prefix_defs,
+            fattr_use_placeholder=fattr_before_mt,
+        )
         markers_written = len(markers)
         if existing_visible_mts:
             mt0 = existing_visible_mts[0]

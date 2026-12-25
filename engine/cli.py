@@ -327,7 +327,6 @@ def main():
                     silence_cfg=scfg,
                     detect_markers=bool(req.get("detect_markers", True)),
                     markers_override=req.get("markers_override"),
-                    template_paths=req.get("template_paths"),
                 )
             _emit_progress("write", 90, "Đang hoàn thiện file đầu ra...")
             _emit_progress("done", 100, "Hoàn tất!")
