@@ -1946,6 +1946,93 @@ def test_audio_format_conversion():
     print("[PASS] test_audio_format_conversion")
 
 
+def test_nuendo_multilane_automation_and_ppool_pointers():
+    import shutil
+    from engine.core.multitrack import create_projects_from_multitrack
+    from engine.core.dispatcher import apply_gain_staging_project, organize_project
+    from engine.daws.cubase_nuendo import (
+        load_rif2_chunks,
+        _find_chunk_indices,
+        parse_arch_objects,
+        validate_nuendo_arch,
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        stems = os.path.join(td, "stems")
+        os.makedirs(stems, exist_ok=True)
+        _write_test_wav(os.path.join(stems, "Clarinet.wav"), 48000, 4.0, [(0.1, 3.8)])
+        res = create_projects_from_multitrack(
+            [stems],
+            ["nuendo"],
+            out_dir=os.path.join(td, "out"),
+            project_name="PtrCheck",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            create_subfolder=False,
+        )
+        npr_p = res["outputs"][0]["output_path"]
+        _, cs = load_rif2_chunks(npr_p)
+        arch = cs[_find_chunk_indices(cs)[0]][3]
+        validate_nuendo_arch(arch)
+        _, objs, _ = parse_arch_objects(arch)
+
+        # 1. Corrupting MAutomationNode -> MAutomationTrack must fail validate_nuendo_arch
+        mans = [o for o in objs if o[4] == "MAutomationNode"]
+        assert mans
+        bad1 = bytearray(arch)
+        bad1[mans[0][3] - 10 : mans[0][3] - 2] = struct.pack(">Q", 0x12345)
+        try:
+            validate_nuendo_arch(bytes(bad1))
+            raise AssertionError("Expected validate_nuendo_arch to fail on bad MAutomationNode ptr")
+        except AssertionError as e:
+            assert "MAutomationNode" in str(e)
+
+        # 2. Corrupting PAudioClip AudioCluster/AudioFile/AClusterSegment must fail validate_nuendo_arch
+        pacs = [o for o in objs if o[4] == "PAudioClip"]
+        assert pacs
+        acs = [o for o in objs if o[4] == "AudioCluster" and pacs[0][2] <= o[0] < pacs[0][3]]
+        bad2 = bytearray(arch)
+        bad2[acs[0][2] : acs[0][2] + 8] = struct.pack(">Q", 0x12345)
+        try:
+            validate_nuendo_arch(bytes(bad2))
+            raise AssertionError("Expected validate_nuendo_arch to fail on bad AudioCluster ptr")
+        except AssertionError as e:
+            assert "AudioCluster" in str(e)
+
+        # 3. Real-world regression: DSP BGM 2_Organized_GainStaged.npr.bak (2 automation lanes + 6 PPool inline PAudioClips)
+        gs_bak = r"C:\PROJECTS\2026\Dec\DSP BGM\DSP BGM 2_Organized_GainStaged.npr.bak"
+        if os.path.isfile(gs_bak):
+            tmp_gs = os.path.join(td, "gs_copy.npr")
+            tmp_gs_out = os.path.join(td, "gs_out.npr")
+            tmp_org_out = os.path.join(td, "org_out.npr")
+            shutil.copy2(gs_bak, tmp_gs)
+
+            # Test gain-staging replacement
+            res_gs = apply_gain_staging_project(tmp_gs, update_markers=True, overwrite=False)
+            _, cs_gs = load_rif2_chunks(res_gs["output_path"])
+            a_gs = cs_gs[_find_chunk_indices(cs_gs)[0]][3]
+            validate_nuendo_arch(a_gs)
+            _, o_gs, _ = parse_arch_objects(a_gs)
+            assert len([o for o in o_gs if o[4] == "MAudioTrackEvent"]) == 1
+            assert len([o for o in o_gs if o[4] == "MAudioEvent"]) == 3
+            assert len([o for o in o_gs if o[4] == "MMarkerEvent"]) >= 7
+            # Verify multi-lane MAutomationNode points to its first MAutomationTrack
+            mate_gs = [o for o in o_gs if o[4] == "MAudioTrackEvent"][0]
+            man_gs = [o for o in o_gs if o[4] == "MAutomationNode" and mate_gs[2] <= o[0] < mate_gs[3]][0]
+            matrks_gs = [o for o in o_gs if o[4] == "MAutomationTrack" and man_gs[2] <= o[0] < man_gs[3]]
+            assert len(matrks_gs) == 2
+            assert struct.unpack(">Q", a_gs[man_gs[3] - 10 : man_gs[3] - 2])[0] == matrks_gs[0][1]
+
+            # Test organize_project on the same already-grouped file
+            res_org = organize_project(tmp_gs, tmp_org_out, overwrite=False, detect_markers=True)
+            _, cs_org = load_rif2_chunks(res_org["output_path"])
+            a_org = cs_org[_find_chunk_indices(cs_org)[0]][3]
+            validate_nuendo_arch(a_org)
+            assert len([o for o in parse_arch_objects(a_org)[1] if o[4] == "MAudioTrackEvent"]) == 1
+
+    print("[PASS] test_nuendo_multilane_automation_and_ppool_pointers")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -1972,4 +2059,5 @@ if __name__ == "__main__":
     test_custom_bus_keywords()
     test_native_daw_templates()
     test_audio_format_conversion()
-    print("\nALL 25 TESTS PASSED!")
+    test_nuendo_multilane_automation_and_ppool_pointers()
+    print("\nALL 26 TESTS PASSED!")

@@ -424,6 +424,7 @@ _PH_VCN_PTR = struct.pack(">Q", 0x80000000007777A6)
 _PH_MARKER_EV = struct.pack(">Q", 0x80000000007777B1)
 _PH_FATTR_REF = struct.pack(">Q", 0x80000000007777B2)
 _PH_MARKER_TRK_SZ = struct.pack(">Q", 0x99999999997777B3)
+_PH_MAN_LANE_PREFIX = 0x99999999
 
 _TAG_MFADE_BASE = b"\xff\xff\xff\xff\xff\xff\xff\xfe\x00\x00\x00\x06MFade\x00\x00\x03"
 _TAG_MFADE_IN = b"\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x08MFadeIn\x00\x00\x00"
@@ -841,40 +842,100 @@ def _find_mroot_track_table(buf: bytes, mroot_end: Optional[int] = None) -> tupl
     raise AssertionError("Không tìm thấy bảng track MRoot")
 
 
-def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_final: dict, ep_sz_off: Optional[int]):
+def _resolve_structural_pointers(
+    assembled: bytearray,
+    objs_final: list,
+    tags_final: dict,
+    ep_sz_off: Optional[int],
+    shift_fn=None,
+):
     by_name = {}
+    sz_to_obj = {}
     for o in objs_final:
         by_name.setdefault(o[4], []).append(o)
+        sz_to_obj[o[1]] = o
 
     sp_marker = b"StretchPreset\x00\x00\x12"
+    auid_marker = b"AUID\x00\x00\xa2"
+    ep_all = by_name.get("ElastiquePreset", [])
+    for pac in by_name.get("PAudioClip", []):
+        pac_sub = [o for o in objs_final if pac[2] <= o[0] and o[3] <= pac[3]]
+        fn_clips = [o for o in pac_sub if o[4] == "FNPath"]
+        acs = [o for o in pac_sub if o[4] == "AudioCluster"]
+        afs = [o for o in pac_sub if o[4] == "AudioFile"]
+        acss = [o for o in pac_sub if o[4] == "AClusterSegment"]
+        if fn_clips and acs and afs and acss:
+            fn_clip = fn_clips[0]
+            assembled[acs[0][2] : acs[0][2] + 8] = struct.pack(">Q", fn_clip[1])
+            assembled[afs[0][2] + 18 : afs[0][2] + 26] = struct.pack(">Q", fn_clip[1])
+            assembled[acss[0][2] : acss[0][2] + 8] = struct.pack(">Q", afs[0][1])
+
+        p_sp = assembled.find(sp_marker, pac[2], pac[3])
+        if p_sp != -1 and p_sp + len(sp_marker) + 8 <= pac[3]:
+            cur_sp = struct.unpack(">Q", assembled[p_sp + len(sp_marker) : p_sp + len(sp_marker) + 8])[0]
+            if cur_sp != 0 and (cur_sp & 0x8000000000000000) == 0:
+                new_ep = None
+                if shift_fn is not None:
+                    cand = shift_fn(cur_sp)
+                    if cand in sz_to_obj and sz_to_obj[cand][4] == "ElastiquePreset":
+                        new_ep = cand
+                if new_ep is None:
+                    if cur_sp in sz_to_obj and sz_to_obj[cur_sp][4] == "ElastiquePreset":
+                        new_ep = cur_sp
+                    else:
+                        prec = [e[1] for e in ep_all if e[0] < pac[0]]
+                        new_ep = prec[-1] if prec else ep_sz_off
+                if new_ep is not None:
+                    assembled[p_sp + len(sp_marker) : p_sp + len(sp_marker) + 8] = struct.pack(">Q", new_ep)
+
+        p_auid = assembled.find(auid_marker, pac[2], pac[3])
+        if p_auid != -1 and p_auid + len(auid_marker) + 8 <= pac[3]:
+            cur_auid = struct.unpack(">Q", assembled[p_auid + len(auid_marker) : p_auid + len(auid_marker) + 8])[0]
+            if cur_auid != 0 and (cur_auid & 0x8000000000000000) == 0 and shift_fn is not None:
+                cand = shift_fn(cur_auid)
+                if cand in sz_to_obj and sz_to_obj[cand][4] == "FAttributes":
+                    assembled[p_auid + len(auid_marker) : p_auid + len(auid_marker) + 8] = struct.pack(">Q", cand)
+
     for m in by_name.get("MAudioTrackEvent", []):
         sub = [o for o in objs_final if m[2] <= o[0] and o[3] <= m[3]]
         pacs = [o for o in sub if o[4] == "PAudioClip"]
-        acs = [o for o in sub if o[4] == "AudioCluster"]
-        afs = [o for o in sub if o[4] == "AudioFile"]
-        acss = [o for o in sub if o[4] == "AClusterSegment"]
-        if pacs and acs and afs and acss:
-            pac = pacs[0]
-            fn_clips = [o for o in sub if o[4] == "FNPath" and pac[2] <= o[0] and o[3] <= pac[3]]
-            if fn_clips:
-                fn_clip = fn_clips[0]
-                assembled[acs[0][2] : acs[0][2] + 8] = struct.pack(">Q", fn_clip[1])
-                assembled[afs[0][2] + 18 : afs[0][2] + 26] = struct.pack(">Q", fn_clip[1])
-                assembled[acss[0][2] : acss[0][2] + 8] = struct.pack(">Q", afs[0][1])
-            if pac[5] == "REF" and ep_sz_off is not None:
-                p_sp = assembled.find(sp_marker, pac[2], pac[3])
-                if p_sp != -1:
-                    assembled[p_sp + len(sp_marker) : p_sp + len(sp_marker) + 8] = struct.pack(">Q", ep_sz_off)
-            # Patch secondary MAudioEvents on this track to point to pacs[0][1]
+        if pacs:
             maes = [o for o in sub if o[4] == "MAudioEvent"]
             for mae in maes[1:]:
-                assembled[mae[2] + 26 : mae[2] + 34] = struct.pack(">Q", pac[1])
+                assembled[mae[2] + 26 : mae[2] + 34] = struct.pack(">Q", pacs[0][1])
 
     matrk_list = by_name.get("MAutomationTrack", [])
     for man in by_name.get("MAutomationNode", []):
         enc = [t for t in matrk_list if man[2] <= t[0] and t[3] <= man[3]]
+        if not enc:
+            continue
         if len(enc) == 1:
             assembled[man[3] - 10 : man[3] - 2] = struct.pack(">Q", enc[0][1])
+        else:
+            enc_szs = {t[1] for t in enc}
+            cur_ptr = struct.unpack(">Q", assembled[man[3] - 10 : man[3] - 2])[0]
+            if (cur_ptr >> 32) == _PH_MAN_LANE_PREFIX:
+                lane_idx = cur_ptr & 0xFFFFFFFF
+                target_sz = enc[lane_idx][1] if lane_idx < len(enc) else enc[0][1]
+                assembled[man[3] - 10 : man[3] - 2] = struct.pack(">Q", target_sz)
+            elif shift_fn is not None and shift_fn(cur_ptr) in enc_szs:
+                assembled[man[3] - 10 : man[3] - 2] = struct.pack(">Q", shift_fn(cur_ptr))
+            elif cur_ptr not in enc_szs:
+                assembled[man[3] - 10 : man[3] - 2] = struct.pack(">Q", enc[0][1])
+
+    if shift_fn is not None:
+        for ppc in by_name.get("PAudioProcessCommand", []):
+            cur_ptr = struct.unpack(">Q", assembled[ppc[2] : ppc[2] + 8])[0]
+            if cur_ptr != 0 and (cur_ptr & 0x8000000000000000) == 0:
+                cand = shift_fn(cur_ptr)
+                if cand in sz_to_obj and sz_to_obj[cand][4] == "PAudioClip":
+                    assembled[ppc[2] : ppc[2] + 8] = struct.pack(">Q", cand)
+        for vf in by_name.get("VideoFile", []):
+            cur_ptr = struct.unpack(">Q", assembled[vf[2] : vf[2] + 8])[0]
+            if cur_ptr != 0 and (cur_ptr & 0x8000000000000000) == 0:
+                cand = shift_fn(cur_ptr)
+                if cand in sz_to_obj and sz_to_obj[cand][4] == "FNPath":
+                    assembled[vf[2] : vf[2] + 8] = struct.pack(">Q", cand)
 
     mdte_list = by_name.get("MDeviceTrackEvent", [])
     for mft in by_name.get("MFolderTrack", []):
@@ -894,10 +955,16 @@ def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_fi
         cur_ptr = struct.unpack(">Q", assembled[gte[2] : gte[2] + 8])[0]
         if cur_ptr != 0 and (cur_ptr & 0x8000000000000000) == 0:
             slen = struct.unpack(">I", assembled[gte[2] + 14 : gte[2] + 18])[0]
+            patched = False
             if 4 < slen < 512:
                 nm = assembled[gte[2] + 18 : gte[2] + 18 + slen - 4].decode("utf-8", errors="replace")
                 if nm in clip_sz_by_name:
                     assembled[gte[2] : gte[2] + 8] = struct.pack(">Q", clip_sz_by_name[nm])
+                    patched = True
+            if not patched and shift_fn is not None:
+                cand = shift_fn(cur_ptr)
+                if cand in sz_to_obj and sz_to_obj[cand][4] in ("PAudioClip", "PVideoClip"):
+                    assembled[gte[2] : gte[2] + 8] = struct.pack(">Q", cand)
 
     mtl_top_list = by_name.get("MTrackList", [])
     mtl_top_s = mtl_top_list[0][2] if mtl_top_list else 0
@@ -906,6 +973,12 @@ def _resolve_structural_pointers(assembled: bytearray, objs_final: list, tags_fi
     p_mt_ph = assembled.find(_PH_MARKER_TRK_SZ)
     if p_mt_ph != -1 and visible_mts:
         assembled[p_mt_ph : p_mt_ph + 8] = struct.pack(">Q", visible_mts[0][1])
+    if visible_mts and by_name.get("MTempoTrackEvent"):
+        mtt0 = by_name["MTempoTrackEvent"][0]
+        if mtt0[0] >= 24 and assembled[mtt0[0] - 24 : mtt0[0] - 8] == (b"\xff" * 8 + b"\x00" * 8):
+            cur_mt_ptr = struct.unpack(">Q", assembled[mtt0[0] - 8 : mtt0[0]])[0]
+            if cur_mt_ptr != 0 and (cur_mt_ptr & 0x8000000000000000) == 0:
+                assembled[mtt0[0] - 8 : mtt0[0]] = struct.pack(">Q", visible_mts[0][1])
 
     track_objs_visible = [
         o
@@ -1018,9 +1091,63 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None, chec
             assert tgt in tags and tags[tgt][1] == "FNPath", f"Bad OrigPath REF @{h:#x} -> {tgt:#x}"
         p = h + 11
 
-    # Verify PPool GTreeEntry pointers and MRoot track table
+    # Verify PPool GTreeEntry pointers, PAudioClip internals, MAutomationNode, MFolderTrack, active MarkerTrack, and MRoot track table
     sz_to_obj = {o[1]: o for o in objs}
     obj_by_start = {o[0]: o for o in objs}
+    sp_marker = b"StretchPreset\x00\x00\x12"
+    auid_marker = b"AUID\x00\x00\xa2"
+    for pac in [o for o in objs if o[4] == "PAudioClip"]:
+        pac_sub = [o for o in objs if pac[2] <= o[0] and o[3] <= pac[3]]
+        fn_clips = [o for o in pac_sub if o[4] == "FNPath"]
+        acs = [o for o in pac_sub if o[4] == "AudioCluster"]
+        afs = [o for o in pac_sub if o[4] == "AudioFile"]
+        acss = [o for o in pac_sub if o[4] == "AClusterSegment"]
+        if fn_clips and acs and afs and acss:
+            fn_sz = fn_clips[0][1]
+            ac_ptr = struct.unpack(">Q", arch[acs[0][2] : acs[0][2] + 8])[0]
+            af_ptr = struct.unpack(">Q", arch[afs[0][2] + 18 : afs[0][2] + 26])[0]
+            acs_ptr = struct.unpack(">Q", arch[acss[0][2] : acss[0][2] + 8])[0]
+            assert ac_ptr == fn_sz, f"Bad AudioCluster->FNPath ptr {ac_ptr:#x} != {fn_sz:#x} in PAudioClip @{pac[0]:#x}"
+            assert af_ptr == fn_sz, f"Bad AudioFile->FNPath ptr {af_ptr:#x} != {fn_sz:#x} in PAudioClip @{pac[0]:#x}"
+            assert acs_ptr == afs[0][1], f"Bad AClusterSegment->AudioFile ptr {acs_ptr:#x} != {afs[0][1]:#x} in PAudioClip @{pac[0]:#x}"
+        p_sp = arch.find(sp_marker, pac[2], pac[3])
+        if p_sp != -1 and p_sp + len(sp_marker) + 8 <= pac[3]:
+            sp_ptr = struct.unpack(">Q", arch[p_sp + len(sp_marker) : p_sp + len(sp_marker) + 8])[0]
+            if sp_ptr != 0 and (sp_ptr & 0x8000000000000000) == 0:
+                assert sp_ptr in sz_to_obj and sz_to_obj[sp_ptr][4] == "ElastiquePreset", (
+                    f"Bad StretchPreset->ElastiquePreset ptr {sp_ptr:#x} in PAudioClip @{pac[0]:#x}"
+                )
+        p_auid = arch.find(auid_marker, pac[2], pac[3])
+        if p_auid != -1 and p_auid + len(auid_marker) + 8 <= pac[3]:
+            auid_ptr = struct.unpack(">Q", arch[p_auid + len(auid_marker) : p_auid + len(auid_marker) + 8])[0]
+            if auid_ptr != 0 and (auid_ptr & 0x8000000000000000) == 0:
+                assert auid_ptr in sz_to_obj and sz_to_obj[auid_ptr][4] == "FAttributes", (
+                    f"Bad AUID->FAttributes ptr {auid_ptr:#x} in PAudioClip @{pac[0]:#x}"
+                )
+
+    matrks = [o for o in objs if o[4] == "MAutomationTrack"]
+    for man in [o for o in objs if o[4] == "MAutomationNode"]:
+        enc = [t for t in matrks if man[2] <= t[0] and t[3] <= man[3]]
+        if enc:
+            ptr = struct.unpack(">Q", arch[man[3] - 10 : man[3] - 2])[0]
+            assert ptr in {t[1] for t in enc}, f"Bad MAutomationNode->MAutomationTrack ptr {ptr:#x} @{man[0]:#x}"
+
+    for mft in [o for o in objs if o[4] == "MFolderTrack"]:
+        p_tggf = arch.find(b"tGgF\x00\x12", mft[2], mft[3])
+        if p_tggf != -1:
+            ptr = struct.unpack(">Q", arch[p_tggf + 6 : p_tggf + 14])[0]
+            assert ptr in sz_to_obj and sz_to_obj[ptr][4] == "MDeviceTrackEvent", (
+                f"Bad MFolderTrack tGgF->MDeviceTrackEvent ptr {ptr:#x} @{mft[0]:#x}"
+            )
+
+    mtts = [o for o in objs if o[4] == "MTempoTrackEvent"]
+    if mtts and mtts[0][0] >= 24 and arch[mtts[0][0] - 24 : mtts[0][0] - 8] == (b"\xff" * 8 + b"\x00" * 8):
+        ptr = struct.unpack(">Q", arch[mtts[0][0] - 8 : mtts[0][0]])[0]
+        if ptr != 0 and (ptr & 0x8000000000000000) == 0:
+            assert ptr in sz_to_obj and sz_to_obj[ptr][4] == "MMarkerTrackEvent", (
+                f"Bad MRoot->MMarkerTrackEvent ptr {ptr:#x} @{mtts[0][0] - 8:#x}"
+            )
+
     gtes = [o for o in objs if o[4] == "GTreeEntry"]
     for g in gtes:
         ptr = struct.unpack(">Q", arch[g[2] : g[2] + 8])[0]
@@ -1432,7 +1559,7 @@ def _sync_colors_already_grouped(
     assert cross_final == 0, f"Crossings after color/silence sync: {cross_final}"
     ep_objs = [o for o in objs_final if o[4] == "ElastiquePreset"]
     ep_sz = ep_objs[0][1] if ep_objs else None
-    _resolve_structural_pointers(new_arch, objs_final, tags_final, ep_sz)
+    _resolve_structural_pointers(new_arch, objs_final, tags_final, ep_sz, shift_fn=shift_off)
     if tempo_updated:
         _patch_nuendo_tempo(new_arch, objs_final, bpm)
     validate_nuendo_arch(bytes(new_arch), check_markers=(not bool(markers_list)))
@@ -1776,6 +1903,17 @@ def organize_cubase_nuendo(
             if track_o[0] <= o[0] and o[3] <= track_o[3]
         ]
 
+        # 0. Preserve multi-lane MAutomationNode -> MAutomationTrack lane index across track reordering
+        mut_pre = bytearray(blob)
+        rel_matrks = [ro for ro in rel_objs if ro[4] == "MAutomationTrack"]
+        for man in [ro for ro in rel_objs if ro[4] == "MAutomationNode"]:
+            enc = [t for t in rel_matrks if man[2] <= t[0] and t[3] <= man[3]]
+            if len(enc) > 1:
+                old_ptr = struct.unpack(">Q", mut_pre[man[3] - 10 : man[3] - 2])[0]
+                lane_idx = next((i for i, t in enumerate(enc) if (t[1] + track_o[0]) == old_ptr), 0)
+                mut_pre[man[3] - 10 : man[3] - 2] = struct.pack(">Q", (_PH_MAN_LANE_PREFIX << 32) | lane_idx)
+        blob = bytes(mut_pre)
+
         # 1. Colorize if in a bus and color_children is enabled
         cur_blob = blob
         if color_children and tidx in color_by_track:
@@ -1966,11 +2104,24 @@ def organize_cubase_nuendo(
         folder_blobs.append(folder_obj)
 
     # Assemble ARCH1
-    preserved_mid = b"".join(
-        a_tgt[o[0] : o[3]]
-        for o in direct_children
-        if o[0] >= first_mate_start and o[4] not in ("MAudioTrackEvent", "MMarkerTrackEvent")
-    )
+    preserved_mid_parts = []
+    for o in direct_children:
+        if o[0] >= first_mate_start and o[4] not in ("MAudioTrackEvent", "MMarkerTrackEvent"):
+            p_mut = bytearray(a_tgt[o[0] : o[3]])
+            p_rel = [
+                (x[0] - o[0], x[1] - o[0], x[2] - o[0], x[3] - o[0], x[4], x[5], x[6])
+                for x in objs
+                if o[0] <= x[0] and x[3] <= o[3]
+            ]
+            p_matrks = [x for x in p_rel if x[4] == "MAutomationTrack"]
+            for man in [x for x in p_rel if x[4] == "MAutomationNode"]:
+                enc = [t for t in p_matrks if man[2] <= t[0] and t[3] <= man[3]]
+                if len(enc) > 1:
+                    old_ptr = struct.unpack(">Q", p_mut[man[3] - 10 : man[3] - 2])[0]
+                    lane_idx = next((i for i, t in enumerate(enc) if (t[1] + o[0]) == old_ptr), 0)
+                    p_mut[man[3] - 10 : man[3] - 2] = struct.pack(">Q", (_PH_MAN_LANE_PREFIX << 32) | lane_idx)
+            preserved_mid_parts.append(bytes(p_mut))
+    preserved_mid = b"".join(preserved_mid_parts)
     new_mtl_children = (
         marker_track_blob
         + preserved_mid
@@ -2137,7 +2288,15 @@ def organize_cubase_nuendo(
 
     ep_finals = [o for o in objs_final if o[4] == "ElastiquePreset"]
     ep_sz_final = ep_finals[0][1] if ep_finals else None
-    _resolve_structural_pointers(assembled, objs_final, tags_final, ep_sz_final)
+
+    def _org_shift(x: int) -> int:
+        if x < first_mate_start:
+            return x
+        if x >= old_mtl_end:
+            return _shift_tail_abs(x)
+        return -1
+
+    _resolve_structural_pointers(assembled, objs_final, tags_final, ep_sz_final, shift_fn=_org_shift)
     if tempo_updated:
         _patch_nuendo_tempo(assembled, objs_final, bpm)
     validate_nuendo_arch(bytes(assembled))
@@ -2511,7 +2670,7 @@ def apply_gain_staging_nuendo(
     assert cross_final == 0, f"Crossings after gain-stage: {cross_final}"
     ep_objs = [o for o in objs_final if o[4] == "ElastiquePreset"]
     ep_sz = ep_objs[0][1] if ep_objs else None
-    _resolve_structural_pointers(new_arch, objs_final, tags_final, ep_sz)
+    _resolve_structural_pointers(new_arch, objs_final, tags_final, ep_sz, shift_fn=shift_off)
     validate_nuendo_arch(bytes(new_arch))
 
     arch1_pos = chunks[arch1_idx][1]
