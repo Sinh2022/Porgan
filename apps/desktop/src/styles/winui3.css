@@ -5391,6 +5391,19 @@ html, body, #root {
   color: #fbbf24;
 }
 
+.gs-adaptive-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #7dd3fc;
+}
+
 .gs-timeline-seg {
   cursor: pointer;
 }

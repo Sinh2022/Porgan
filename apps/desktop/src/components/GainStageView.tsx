@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { validateGainStageConfig } from "../settings/settingsValidation";
 import {
   GainStageAnalysis,
@@ -112,6 +112,27 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   const [newMarkerBar, setNewMarkerBar] = useState("1");
   const [newMarkerLabel, setNewMarkerLabel] = useState("VERSE");
   const [selectedSegIdx, setSelectedSegIdx] = useState<number | null>(null);
+  const [snapPolicy, setSnapPolicy] = useState<"auto" | "off" | "beat" | "bar">("auto");
+  const detectedSnapRef = useRef<{
+    path: string;
+    sections: Array<{ start_sec: number; end_sec: number; snap_mode?: string; snap_delta_ms?: number }>;
+  } | null>(null);
+  useEffect(() => {
+    if (!analysis) {
+      detectedSnapRef.current = null;
+      return;
+    }
+    setSnapPolicy("auto");
+    detectedSnapRef.current = {
+      path: analysis.path,
+      sections: analysis.sections.map((s) => ({
+        start_sec: s.start_sec,
+        end_sec: s.end_sec,
+        snap_mode: s.snap_mode,
+        snap_delta_ms: s.snap_delta_ms,
+      })),
+    };
+  }, [analysis?.path]);
   const [undoStack, setUndoStack] = useState<SongSection[][]>([]);
   const [redoStack, setRedoStack] = useState<SongSection[][]>([]);
   const isVi = lang === "vi-VN";
@@ -225,6 +246,72 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
     setRedoStack((s) => s.slice(0, -1));
     setUndoStack((s) => [...s, analysis.sections]);
     onUpdateSections(nextSecs);
+  };
+
+  const handleSnapPolicyChange = (mode: "auto" | "off" | "beat" | "bar") => {
+    setSnapPolicy(mode);
+    if (!detectedSnapRef.current || detectedSnapRef.current.path !== analysis.path) {
+      detectedSnapRef.current = {
+        path: analysis.path,
+        sections: analysis.sections.map((s) => ({
+          start_sec: s.start_sec,
+          end_sec: s.end_sec,
+          snap_mode: s.snap_mode,
+          snap_delta_ms: s.snap_delta_ms,
+        })),
+      };
+    }
+    const bps = analysis.bpm / 60.0;
+    const tsParts = (analysis.time_sig || "4/4").split("/");
+    const num = Math.max(1, Number(tsParts[0]) || 4);
+    const den = Math.max(1, Number(tsParts[1]) || 4);
+    const beatSec = 1.0 / Math.max(0.1, bps);
+    const barSec = beatSec * num * (4.0 / den);
+    const offsetSec = analysis.tempo_map_summary?.downbeat_offset_sec ?? 0;
+    const isVar = Boolean(analysis.tempo_map_summary?.is_variable_tempo);
+    const next = analysis.sections.map((s, idx) => {
+      if (s.source === "user_edited") return s;
+      const rStart = s.raw_start_sec ?? s.start_sec;
+      const rEnd = s.raw_end_sec ?? s.end_sec;
+      const orig = detectedSnapRef.current?.sections[idx];
+      let nextStart = rStart;
+      let nextEnd = rEnd;
+      let nextSnapMode: string = mode;
+      let nextSnapDeltaMs = 0;
+      if (mode === "auto") {
+        nextStart = orig ? orig.start_sec : rStart;
+        nextEnd = orig ? orig.end_sec : rEnd;
+        nextSnapMode = orig?.snap_mode ?? "auto";
+        nextSnapDeltaMs = orig?.snap_delta_ms ?? Math.round((nextStart - rStart) * 1000);
+      } else if (mode === "beat") {
+        nextStart =
+          s.offset_from_nearest_beat_ms != null
+            ? Math.max(0, rStart - s.offset_from_nearest_beat_ms / 1000.0)
+            : Math.max(0, offsetSec + Math.round((rStart - offsetSec) / beatSec) * beatSec);
+        nextEnd = Math.max(nextStart + 0.1, offsetSec + Math.round((rEnd - offsetSec) / beatSec) * beatSec);
+        nextSnapDeltaMs = Math.round((nextStart - rStart) * 1000);
+      } else if (mode === "bar") {
+        if (isVar && orig) {
+          nextStart =
+            orig.snap_mode === "bar"
+              ? orig.start_sec
+              : Math.max(0, rStart - (s.offset_from_nearest_beat_ms ?? 0) / 1000.0);
+          nextEnd = orig.end_sec ?? rEnd;
+        } else {
+          nextStart = Math.max(0, offsetSec + (s.start_bar - 1) * barSec);
+          nextEnd = Math.max(nextStart + 0.1, offsetSec + (s.end_bar - 1) * barSec);
+        }
+        nextSnapDeltaMs = Math.round((nextStart - rStart) * 1000);
+      }
+      return {
+        ...s,
+        start_sec: Number(nextStart.toFixed(4)),
+        end_sec: Number(nextEnd.toFixed(4)),
+        snap_mode: nextSnapMode,
+        snap_delta_ms: nextSnapDeltaMs,
+      };
+    });
+    commitSections(next);
   };
 
   const handleLabelChange = (idx: number, label: string) => {
@@ -417,6 +504,27 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             {isVi
               ? `Cấu trúc bài nhạc (${analysis.sections.length} Marker)`
               : `Song Structure (${analysis.sections.length} Markers)`}
+            {analysis.tempo_map_summary?.is_variable_tempo && (
+              <span
+                className="gs-adaptive-badge"
+                title={
+                  isVi
+                    ? `Adaptive Grid (${analysis.tempo_map_summary.tempo_range_bpm[0]}–${analysis.tempo_map_summary.tempo_range_bpm[1]} BPM, conf ${Math.round(analysis.tempo_map_summary.global_confidence * 100)}%)`
+                    : `Adaptive Grid (${analysis.tempo_map_summary.tempo_range_bpm[0]}–${analysis.tempo_map_summary.tempo_range_bpm[1]} BPM, conf ${Math.round(analysis.tempo_map_summary.global_confidence * 100)}%)`
+                }
+              >
+                Adaptive {analysis.tempo_map_summary.tempo_range_bpm[0]}–{analysis.tempo_map_summary.tempo_range_bpm[1]} BPM
+              </span>
+            )}
+            {!analysis.tempo_map_summary?.is_variable_tempo &&
+              Math.abs(analysis.tempo_map_summary?.downbeat_offset_sec ?? 0) >= 0.08 && (
+                <span
+                  className="gs-adaptive-badge"
+                  title={isVi ? "Độ lệch pha downbeat đầu bài được bù tự động" : "Leading downbeat offset auto-aligned"}
+                >
+                  Offset +{Math.round((analysis.tempo_map_summary?.downbeat_offset_sec ?? 0) * 1000)}ms
+                </span>
+              )}
             {hasLowConfMarker && (
               <span
                 className="gs-review-badge"
@@ -439,6 +547,17 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               />
               <span>{isVi ? "Ghi / Đồng bộ Marker Track" : "Write / Sync Marker Track"}</span>
             </label>
+            <select
+              className="gs-marker-select"
+              value={snapPolicy}
+              onChange={(e) => handleSnapPolicyChange(e.target.value as "auto" | "off" | "beat" | "bar")}
+              title={isVi ? "Chế độ snap boundary (Auto / Off / Beat / Bar)" : "Boundary snap policy (Auto / Off / Beat / Bar)"}
+            >
+              <option value="auto">Snap: Auto</option>
+              <option value="off">Snap: Off</option>
+              <option value="beat">Snap: Beat</option>
+              <option value="bar">Snap: Bar</option>
+            </select>
             <button
               type="button"
               className="win-btn compact subtle"
@@ -579,6 +698,22 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             {selectedSec.boundary_offset_sec ? (
               <span className="gs-ev-item">Offset: {selectedSec.boundary_offset_sec > 0 ? "+" : ""}{selectedSec.boundary_offset_sec.toFixed(2)}s</span>
             ) : null}
+            {selectedSec.raw_start_sec !== undefined && (
+              <span className="gs-ev-item">
+                Raw: {selectedSec.raw_start_sec.toFixed(2)}s
+              </span>
+            )}
+            {selectedSec.snap_mode && (
+              <span className="gs-ev-item">
+                Snap: {selectedSec.snap_mode}
+                {selectedSec.snap_delta_ms ? ` (${selectedSec.snap_delta_ms > 0 ? "+" : ""}${Math.round(selectedSec.snap_delta_ms)}ms)` : ""}
+              </span>
+            )}
+            {selectedSec.tempo_map_confidence !== undefined && (
+              <span className="gs-ev-item">
+                Grid: {Math.round(selectedSec.tempo_map_confidence * 100)}%
+              </span>
+            )}
             {selectedSec.warnings && selectedSec.warnings.length > 0 && (
               <span className="gs-ev-warn">{selectedSec.warnings.join("; ")}</span>
             )}

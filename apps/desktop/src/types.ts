@@ -117,6 +117,15 @@ export interface SectionEvidence {
   harmonic_contrast?: number;
 }
 
+export interface TempoMapSummary {
+  source: string;
+  is_variable_tempo: boolean;
+  tempo_range_bpm: [number, number];
+  downbeat_offset_sec: number;
+  global_confidence: number;
+  mean_residual_ms: number;
+}
+
 export interface SongSection {
   label: string;
   start_bar: number;
@@ -133,6 +142,14 @@ export interface SongSection {
   cluster_id?: number;
   source?: "detected" | "user_edited" | "imported" | string;
   boundary_offset_sec?: number;
+  raw_start_sec?: number;
+  raw_end_sec?: number;
+  snap_mode?: string;
+  snap_delta_ms?: number;
+  start_beat_qn?: number;
+  end_beat_qn?: number;
+  offset_from_nearest_beat_ms?: number;
+  tempo_map_confidence?: number;
 }
 
 export interface GainStageConfigState {
@@ -189,6 +206,7 @@ export interface GainStageAnalysis {
   native_clip_gain_supported: boolean;
   arrangement_mode?: string;
   structure_warnings?: string[];
+  tempo_map_summary?: TempoMapSummary;
   sections: SongSection[];
   tracks: GainStageTrackPlan[];
 }
@@ -361,6 +379,7 @@ export interface AudioAnalysisResult {
   sections?: SongSection[] | null;
   arrangement_mode?: string;
   structure_warnings?: string[];
+  tempo_map_summary?: TempoMapSummary;
 }
 
 export interface OrganizeResult {
