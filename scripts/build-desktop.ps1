@@ -1,7 +1,16 @@
+param(
+    [switch]$IncludeML,
+    [switch]$IncludeResearchModel,
+    [string]$PythonExe = "python"
+)
+
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-& (Join-Path $PSScriptRoot "build-engine.ps1")
+$EngineArgs = @{ PythonExe = $PythonExe }
+if ($IncludeML) { $EngineArgs.IncludeML = $true }
+if ($IncludeResearchModel) { $EngineArgs.IncludeResearchModel = $true }
+& (Join-Path $PSScriptRoot "build-engine.ps1") @EngineArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"

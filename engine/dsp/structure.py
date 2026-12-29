@@ -16,8 +16,10 @@ Stages:
 
 from __future__ import annotations
 
+import contextvars
 import math
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -2475,6 +2477,33 @@ def resolve_section_edit_action(
 # ---------------------------------------------------------------------------
 
 
+_STRUCTURE_ML_SCOPE: contextvars.ContextVar[Optional[dict[str, Any]]] = contextvars.ContextVar(
+    "_STRUCTURE_ML_SCOPE", default=None
+)
+
+
+@contextmanager
+def structure_ml_scope(
+    *,
+    ml_mode: str = "off",
+    ml_model_dir: Optional[str] = None,
+    allow_research_models: bool = False,
+):
+    """Scoped ML structure configuration for organize / multitrack calls without explicit StructureConfig."""
+    mode = ml_mode if ml_mode in ("off", "shadow", "hybrid") else "off"
+    token = _STRUCTURE_ML_SCOPE.set(
+        {
+            "ml_mode": mode,
+            "ml_model_dir": ml_model_dir,
+            "allow_research_models": bool(allow_research_models),
+        }
+    )
+    try:
+        yield
+    finally:
+        _STRUCTURE_ML_SCOPE.reset(token)
+
+
 def analyze_song_structure(
     wav_items: list[Any],
     bpm: float,
@@ -2490,7 +2519,18 @@ def analyze_song_structure(
     Full 4-stage Song Structure analysis returning sections, confidence, evidence,
     warnings, and metadata.
     """
-    cfg = config or StructureConfig()
+    if config is not None:
+        cfg = config
+    else:
+        scope = _STRUCTURE_ML_SCOPE.get()
+        if scope is not None:
+            cfg = StructureConfig(
+                ml_mode=scope["ml_mode"],
+                ml_model_dir=scope["ml_model_dir"],
+                allow_research_models=scope["allow_research_models"],
+            )
+        else:
+            cfg = StructureConfig()
     feat = precomputed_feat if precomputed_feat is not None else extract_bar_features(wav_items, bpm, time_sig_num, time_sig_den, cfg=cfg)
     if feat is None:
         return StructureAnalysisResult(

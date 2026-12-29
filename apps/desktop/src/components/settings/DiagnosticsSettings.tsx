@@ -148,6 +148,7 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
         groupVocals: settings.groupVocals,
         overwriteExisting: settings.overwriteExisting,
         detectMarkers: settings.detectMarkers,
+        useHybridMlStructure: settings.useHybridMlStructure,
         mtCreateSubfolder: settings.mtCreateSubfolder,
         mtCopyAudio: settings.mtCopyAudio,
         mtTargetDaws: settings.mtTargetDaws,

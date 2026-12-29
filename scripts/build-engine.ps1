@@ -1,5 +1,6 @@
 param(
     [switch]$IncludeML,
+    [switch]$IncludeResearchModel,
     [string]$PythonExe = "python"
 )
 
@@ -30,7 +31,24 @@ try {
     )
     if ($IncludeML) {
         Write-Host "[1/2] Building Python sidecar (porgan-engine WITH numpy + onnxruntime CPU)..."
-        $PyArgs += @("--collect-binaries", "onnxruntime", "--hidden-import", "onnxruntime", "--hidden-import", "numpy")
+        $PyArgs += @(
+            "--collect-binaries", "onnxruntime",
+            "--collect-submodules", "onnxruntime",
+            "--hidden-import", "onnxruntime",
+            "--hidden-import", "numpy",
+            "--exclude-module", "matplotlib",
+            "--exclude-module", "pandas",
+            "--exclude-module", "PIL",
+            "--exclude-module", "pytest"
+        )
+        if ($IncludeResearchModel) {
+            $ModelDir = Join-Path $RepoRoot "artifacts\models\porgan_structure_ml\research\v0.4.0"
+            if (-not (Test-Path (Join-Path $ModelDir "model.onnx")) -or -not (Test-Path (Join-Path $ModelDir "model_manifest.json"))) {
+                throw "Missing v0.4.0 research model files in $ModelDir"
+            }
+            Write-Host "      Bundling research ONNX model v0.4.0 into sidecar..."
+            $PyArgs += @("--add-data", "artifacts\models\porgan_structure_ml\research\v0.4.0;artifacts\models\porgan_structure_ml\research\v0.4.0")
+        }
     } else {
         Write-Host "[1/2] Building Python sidecar (porgan-engine stdlib-only A0 baseline)..."
         $PyArgs += @("--exclude-module", "numpy", "--exclude-module", "onnxruntime")

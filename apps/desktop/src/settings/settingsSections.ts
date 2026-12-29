@@ -182,6 +182,14 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
     keywords: ["marker", "structure", "intro", "chorus", "verse"],
   },
   {
+    id: "useHybridMlStructure",
+    category: "tempo",
+    label: "Use Hybrid ML (v0.4.0) for song structure",
+    key: "useHybridMlStructure",
+    description: "Combine ONNX v0.4.0 structure model with DSP (automatic DSP fallback if disabled or unavailable).",
+    keywords: ["ml", "ai", "hybrid", "onnx", "structure", "marker", "model"],
+  },
+  {
     id: "gainstageBasic",
     category: "gainstage",
     label: "LUFS Target, Transient Peak, Peak Ceiling & Window",

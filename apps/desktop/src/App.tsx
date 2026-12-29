@@ -548,6 +548,8 @@ export const App: React.FC = () => {
             silence_cfg: buildSilencePayload(),
             detect_markers: settingsRef.current.detectMarkers,
             markers_override: settingsRef.current.detectMarkers && detectedSections.length > 0 ? detectedSections : undefined,
+            ml_mode: settingsRef.current.useHybridMlStructure ? "hybrid" : "off",
+            allow_research_models: Boolean(settingsRef.current.useHybridMlStructure),
           },
         });
         setLastOutputPath(res.output_path);
@@ -679,6 +681,8 @@ export const App: React.FC = () => {
             detect_markers: settingsRef.current.detectMarkers,
             markers_override: settingsRef.current.detectMarkers && detectedSections.length > 0 ? detectedSections : undefined,
             template_paths: Object.keys(effTemplatePaths).length > 0 ? effTemplatePaths : undefined,
+            ml_mode: settingsRef.current.useHybridMlStructure ? "hybrid" : "off",
+            allow_research_models: Boolean(settingsRef.current.useHybridMlStructure),
           },
         });
         if (res.outputs.length > 0) {
@@ -768,6 +772,8 @@ export const App: React.FC = () => {
         wavPaths,
         includeStructure: settingsRef.current.detectMarkers,
         bpmOverride: opts?.bpmOverride ?? null,
+        mlMode: settingsRef.current.useHybridMlStructure ? "hybrid" : "off",
+        allowResearchModels: Boolean(settingsRef.current.useHybridMlStructure),
       })
         .then((res) => {
           setBpmConfidence(res.confidence);
@@ -795,7 +801,13 @@ export const App: React.FC = () => {
           }
           if (opts?.logSummary) {
             const kStr = res.key ? ` • ${res.key} (${res.camelot})` : "";
-            pushLog(`Đã phân tích (${wavPaths.length} WAV): ${res.bpm.toFixed(1)} BPM${kStr}`, "info");
+            const mlStr =
+              res.analysis_engine === "hybrid"
+                ? ` • Hybrid ML ${res.ml_model_version ?? ""}`
+                : res.ml_status === "fallback"
+                ? ` • DSP fallback (${res.fallback_reason ?? "ML unavailable"})`
+                : "";
+            pushLog(`Đã phân tích (${wavPaths.length} WAV): ${res.bpm.toFixed(1)} BPM${kStr}${mlStr}`, "info");
           }
         })
         .catch((err) => {
@@ -952,6 +964,8 @@ export const App: React.FC = () => {
             tempo_map_override: opts?.tempoMapOverride ?? null,
             mode_overrides: opts?.modeOverrides ?? gsModeOverrides,
             custom_buses: settingsRef.current.busConfigs,
+            ml_mode: settingsRef.current.useHybridMlStructure ? "hybrid" : "off",
+            allow_research_models: Boolean(settingsRef.current.useHybridMlStructure),
           },
         });
         const isVi = (settingsRef.current.system?.general?.language || "en-US") === "vi-VN";

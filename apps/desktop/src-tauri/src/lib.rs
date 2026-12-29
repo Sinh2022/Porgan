@@ -241,6 +241,8 @@ async fn analyze_audio(
     include_structure: Option<bool>,
     track_meta: Option<Value>,
     bpm_override: Option<f64>,
+    ml_mode: Option<String>,
+    allow_research_models: Option<bool>,
 ) -> Result<Value, String> {
     run_engine_command(
         app,
@@ -250,6 +252,8 @@ async fn analyze_audio(
             "include_structure": include_structure.unwrap_or(false),
             "track_meta": track_meta,
             "bpm_override": bpm_override,
+            "ml_mode": ml_mode.unwrap_or_else(|| "off".to_string()),
+            "allow_research_models": allow_research_models.unwrap_or(false),
         })),
     )
     .await

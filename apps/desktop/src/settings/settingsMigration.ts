@@ -218,6 +218,8 @@ export function migrateSettings(raw: unknown, defaultOutDir = ""): MigrationResu
     groupVocals: effectiveGroupVocals,
     overwriteExisting: typeof saved.overwriteExisting === "boolean" ? saved.overwriteExisting : def.overwriteExisting,
     detectMarkers: typeof saved.detectMarkers === "boolean" ? saved.detectMarkers : def.detectMarkers,
+    useHybridMlStructure:
+      typeof saved.useHybridMlStructure === "boolean" ? saved.useHybridMlStructure : def.useHybridMlStructure,
     mtOutDir: typeof saved.mtOutDir === "string" && saved.mtOutDir.trim() ? saved.mtOutDir : defaultOutDir,
     mtCreateSubfolder: typeof saved.mtCreateSubfolder === "boolean" ? saved.mtCreateSubfolder : def.mtCreateSubfolder,
     mtCopyAudio: typeof saved.mtCopyAudio === "boolean" ? saved.mtCopyAudio : def.mtCopyAudio,
@@ -266,6 +268,7 @@ export function validateImportedSettings(
     "groupVocals",
     "overwriteExisting",
     "detectMarkers",
+    "useHybridMlStructure",
     "mtOutDir",
   ];
   if (!knownKeys.some((k) => k in obj)) {

@@ -387,6 +387,7 @@ export interface AppSettings {
   groupVocals: boolean;
   overwriteExisting: boolean;
   detectMarkers: boolean;
+  useHybridMlStructure: boolean;
   mtOutDir: string;
   mtCreateSubfolder: boolean;
   mtCopyAudio: boolean;

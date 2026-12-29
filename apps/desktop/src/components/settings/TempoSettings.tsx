@@ -125,6 +125,18 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
           highlighted={highlightedId === "detectMarkers"}
           onChange={(v) => onUpdateSettings({ detectMarkers: v })}
         />
+        <ToggleSettingRow
+          id="useHybridMlStructure"
+          label={isVi ? "Dùng AI Hybrid ML (v0.4.0) cho cấu trúc bài hát" : "Use Hybrid ML (v0.4.0) for song structure"}
+          description={
+            isVi
+              ? "Kết hợp model ONNX v0.4.0 cục bộ với DSP để tăng độ chính xác nhận diện đoạn & Marker (tự động fallback về DSP nếu tắt hoặc lỗi)."
+              : "Combines the bundled ONNX v0.4.0 model with DSP to improve section & marker accuracy (automatically falls back to DSP if disabled or unavailable)."
+          }
+          checked={settings.useHybridMlStructure}
+          highlighted={highlightedId === "useHybridMlStructure"}
+          onChange={(v) => onUpdateSettings({ useHybridMlStructure: v })}
+        />
         <div className="st-marker-labels-line">
           {SONG_STRUCTURE_LABELS.join(" · ")}
         </div>

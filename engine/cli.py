@@ -11,7 +11,7 @@ if _REPO_ROOT not in sys.path:
 
 from engine.dsp.gainstage import GainStageConfig, analyze_project_gain_staging
 from engine.dsp.silence import SilenceConfig
-from engine.dsp.structure import analyze_song_structure, detect_song_structure
+from engine.dsp.structure import analyze_song_structure, detect_song_structure, structure_ml_scope
 from engine.dsp.tempo import detect_bpm_detailed, detect_bpm_from_wavs
 from engine.dsp.key_detect import detect_key_from_wavs
 from engine.core.classifier import bus_override_scope, get_active_vocal_bus_name, list_bus_definitions
@@ -420,7 +420,11 @@ def main():
             scfg = _parse_silence_cfg(req.get("silence_cfg"))
             _emit_progress("load", 15, "Đang đọc cấu trúc project DAW...")
             _emit_progress("process", 45, "Đang gom Bus, đo Tempo & cắt im lặng bám Grid...")
-            with bus_override_scope(overrides, custom_buses=custom_buses):
+            with bus_override_scope(overrides, custom_buses=custom_buses), structure_ml_scope(
+                ml_mode=str(req.get("ml_mode") or "off").strip().lower(),
+                ml_model_dir=req.get("ml_model_dir"),
+                allow_research_models=bool(req.get("allow_research_models", False)),
+            ):
                 vocal_name = get_active_vocal_bus_name()
                 eff_group_vocals = (
                     bool(req.get("group_vocals", False))
@@ -457,7 +461,11 @@ def main():
             _emit_progress("scan", 15, "Đang quét danh sách file WAV multitrack...")
             _emit_progress("tempo", 35, "Đang đo Tempo & phân tích khoảng im lặng...")
             _emit_progress("build", 65, "Đang tạo project cho các DAW đã chọn...")
-            with bus_override_scope(overrides, custom_buses=custom_buses):
+            with bus_override_scope(overrides, custom_buses=custom_buses), structure_ml_scope(
+                ml_mode=str(req.get("ml_mode") or "off").strip().lower(),
+                ml_model_dir=req.get("ml_model_dir"),
+                allow_research_models=bool(req.get("allow_research_models", False)),
+            ):
                 vocal_name = get_active_vocal_bus_name()
                 eff_group_vocals = (
                     bool(req.get("group_vocals", False))

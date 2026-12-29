@@ -176,6 +176,7 @@ export function createDefaultSettings(defaultOutDir = ""): AppSettings {
     groupVocals: true,
     overwriteExisting: false,
     detectMarkers: true,
+    useHybridMlStructure: true,
     mtOutDir: defaultOutDir,
     mtCreateSubfolder: true,
     mtCopyAudio: false,
@@ -238,6 +239,7 @@ export function resetCategorySettings(
       return {
         ...current,
         detectMarkers: def.detectMarkers,
+        useHybridMlStructure: def.useHybridMlStructure,
         silence: {
           ...current.silence,
           auto_tempo: def.silence.auto_tempo,
@@ -257,6 +259,7 @@ export function resetCategorySettings(
       return {
         ...current,
         detectMarkers: def.detectMarkers,
+        useHybridMlStructure: def.useHybridMlStructure,
       };
     case "gainstage":
       return {
