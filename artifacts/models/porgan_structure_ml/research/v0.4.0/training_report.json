@@ -1,0 +1,17 @@
+{
+  "model_version": "v0.4.0",
+  "source_commit_sha": "01e44d51e43edd4d8b5f19eab9326849c6e4f518",
+  "training_run_mode": "multisource_cuda_or_local_3seed",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "best_val_seed": 42,
+  "framework_versions": {
+    "torch_export": "2.11.0+cu130",
+    "train_backend": "cuda:Tesla T4"
+  },
+  "hardware": "cuda:Tesla T4",
+  "param_count": 714866
+}

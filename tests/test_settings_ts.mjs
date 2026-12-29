@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const desktopDir = path.join(repoRoot, "apps", "desktop");
 const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "porgan-ts-test-"));
 

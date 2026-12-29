@@ -931,6 +931,7 @@ export const App: React.FC = () => {
         sectionsOverride?: SongSection[];
         modeOverrides?: Record<string, "lufs" | "peak">;
         cfgOverride?: GainStageConfigState;
+        tempoMapOverride?: GainStageAnalysis["tempo_map"];
       }
     ) => {
       setActiveView("existing");
@@ -948,6 +949,7 @@ export const App: React.FC = () => {
             path,
             gain_cfg: opts?.cfgOverride || settingsRef.current.gainstage,
             sections_override: opts?.sectionsOverride,
+            tempo_map_override: opts?.tempoMapOverride ?? null,
             mode_overrides: opts?.modeOverrides ?? gsModeOverrides,
             custom_buses: settingsRef.current.busConfigs,
           },
@@ -1933,6 +1935,7 @@ export const App: React.FC = () => {
                 if (gsAnalysis) {
                   loadGainStageProject(gsAnalysis.path, {
                     sectionsOverride: gsAnalysis.sections,
+                    tempoMapOverride: gsAnalysis.tempo_map,
                     modeOverrides: nextOv,
                   });
                 }
@@ -1953,6 +1956,7 @@ export const App: React.FC = () => {
                 if (gsAnalysis) {
                   loadGainStageProject(gsAnalysis.path, {
                     sectionsOverride: gsAnalysis.sections,
+                    tempoMapOverride: gsAnalysis.tempo_map,
                     modeOverrides: gsModeOverrides,
                   });
                 }

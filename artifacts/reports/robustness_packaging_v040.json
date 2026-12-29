@@ -1,0 +1,169 @@
+{
+  "long_track_matrix": [
+    {
+      "n_beats": 200,
+      "duration_sec": 100.0,
+      "used": true,
+      "status": "used",
+      "window_count": 1,
+      "seam_count": 0,
+      "runtime_sec": 1.0828,
+      "sec_per_audio_min": 0.6497,
+      "has_nan": false,
+      "rss_mb": 0.0
+    },
+    {
+      "n_beats": 512,
+      "duration_sec": 256.0,
+      "used": true,
+      "status": "used",
+      "window_count": 1,
+      "seam_count": 0,
+      "runtime_sec": 3.2652,
+      "sec_per_audio_min": 0.7653,
+      "has_nan": false,
+      "rss_mb": 0.0
+    },
+    {
+      "n_beats": 600,
+      "duration_sec": 300.0,
+      "used": true,
+      "status": "used",
+      "window_count": 2,
+      "seam_count": 1,
+      "runtime_sec": 6.6643,
+      "sec_per_audio_min": 1.3329,
+      "has_nan": false,
+      "rss_mb": 0.0
+    },
+    {
+      "n_beats": 1200,
+      "duration_sec": 600.0,
+      "used": true,
+      "status": "used",
+      "window_count": 3,
+      "seam_count": 2,
+      "runtime_sec": 9.8367,
+      "sec_per_audio_min": 0.9837,
+      "has_nan": false,
+      "rss_mb": 0.0
+    },
+    {
+      "n_beats": 1800,
+      "duration_sec": 900.0,
+      "used": true,
+      "status": "used",
+      "window_count": 5,
+      "seam_count": 4,
+      "runtime_sec": 16.0274,
+      "sec_per_audio_min": 1.0685,
+      "has_nan": false,
+      "rss_mb": 0.0
+    },
+    {
+      "n_beats": 2600,
+      "duration_sec": 1300.0,
+      "used": true,
+      "status": "used",
+      "window_count": 7,
+      "seam_count": 6,
+      "runtime_sec": 22.3737,
+      "sec_per_audio_min": 1.0326,
+      "has_nan": false,
+      "rss_mb": 0.0
+    }
+  ],
+  "variable_tempo_multimeter_edit": {
+    "sections": [
+      {
+        "label": "INTRO",
+        "start_bar": 1,
+        "end_bar": 4,
+        "start_sec": 0.35,
+        "end_sec": 9.1,
+        "source": "detected",
+        "end_beat_qn": 16.3929,
+        "raw_end_sec": 9.1
+      },
+      {
+        "label": "VERSE",
+        "start_bar": 4,
+        "end_bar": 7,
+        "start_sec": 9.1,
+        "end_sec": 12.1032,
+        "source": "user_edited",
+        "end_beat_qn": 23.0,
+        "raw_end_sec": 12.1032
+      },
+      {
+        "label": "CHORUS",
+        "start_bar": 7,
+        "end_bar": 15,
+        "start_sec": 12.1032,
+        "end_sec": 23.4669,
+        "raw_start_sec": 12.1032,
+        "raw_end_sec": 23.4669,
+        "start_beat_qn": 23.0,
+        "end_beat_qn": 48.0,
+        "snap_mode": "bar",
+        "snap_delta_ms": 0.0,
+        "color_hex": "#F97316",
+        "boundary_confidence": 1.0,
+        "label_confidence": 1.0,
+        "label_source": "user_edited",
+        "source": "user_edited",
+        "warnings": []
+      }
+    ],
+    "tempo_map_hash": "56c40859d3f2a07f"
+  },
+  "fault_injection_matrix": [
+    {
+      "case": "missing_model_dir",
+      "used": false,
+      "fallback_reason": "MODEL_NOT_FOUND"
+    },
+    {
+      "case": "research_tier_blocked",
+      "used": false,
+      "fallback_reason": "LICENSE_TIER_RESTRICTED"
+    },
+    {
+      "case": "invalid_8khz_input",
+      "used": false,
+      "fallback_reason": "INSUFFICIENT_BEATS"
+    },
+    {
+      "case": "timeout_exceeded",
+      "used": false,
+      "fallback_reason": "INSUFFICIENT_BEATS"
+    },
+    {
+      "case": "insufficient_beats",
+      "used": false,
+      "fallback_reason": "INSUFFICIENT_BEATS"
+    },
+    {
+      "case": "too_many_beats_gt4000",
+      "used": false,
+      "fallback_reason": "TOO_MANY_BEATS"
+    },
+    {
+      "case": "corrupt_sha256",
+      "used": false,
+      "fallback_reason": "CHECKSUM_MISMATCH"
+    }
+  ],
+  "all_faults_failed_closed": true,
+  "packaging": {
+    "stdlib_sidecar_exe_mb": 9.9,
+    "onnx_model_mb": 2.87,
+    "numpy_site_pkg_mb": 23.29,
+    "onnxruntime_site_pkg_mb": 48.27,
+    "cold_load_ms": 309.09,
+    "cpu_threads": 16,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 191 Stepping 2, GenuineIntel",
+    "python_version": "3.12.10"
+  }
+}

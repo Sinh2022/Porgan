@@ -5443,6 +5443,28 @@ html, body, #root {
 .gs-ev-warn {
   color: #fbbf24;
 }
+.gs-ev-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.gs-mini-bar {
+  display: inline-block;
+  width: 34px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.gs-mini-bar > span {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
+}
+.gs-timeline-seg.conf-b-low {
+  border-left-width: 3px;
+  border-left-color: #f59e0b !important;
+}
 
 .gs-marker-chip.conf-l-med {
   border-style: dashed !important;

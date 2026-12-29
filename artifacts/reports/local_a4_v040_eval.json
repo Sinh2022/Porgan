@@ -1,0 +1,151 @@
+{
+  "model": "A4_SegCNN_v2_Local_DirectML",
+  "train_summary": {
+    "device": "directml:AMD Radeon RX 6500 XT",
+    "cpu_threads": 6,
+    "seed": 42,
+    "param_count": 27091,
+    "epochs_run": 30,
+    "best_epoch": 29,
+    "best_val_loss": 0.54197,
+    "mean_epoch_sec": 194.102,
+    "peak_ram_mb": 15723.03,
+    "checkpoint_path": "D:\\porgan_data\\full_run_v4\\a4_segcnn\\segcnn_a4_best.safetensors"
+  },
+  "tuned_postproc_val": {
+    "tau": 0.15,
+    "score": 0.3293
+  },
+  "overall_test": {
+    "hr05_p": 0.1781,
+    "hr05_r": 0.3435,
+    "hr05_f": 0.2285,
+    "hr30_p": 0.3512,
+    "hr30_r": 0.6567,
+    "hr30_f": 0.4456,
+    "pfc_f": 0.2879,
+    "nce_f": 0.5656,
+    "v_measure": 0.5393,
+    "median_err_sec": 1.962,
+    "over_seg_rate": 1.0757,
+    "under_seg_rate": 0.009,
+    "bounds_per_min": 4.9977,
+    "abstention_coverage": 0.0,
+    "runtime_sec": 0.4552,
+    "l_measure": null,
+    "hr05_f_ci95": [
+      0.2062,
+      0.2507
+    ],
+    "hr30_f_ci95": [
+      0.4219,
+      0.4727
+    ]
+  },
+  "per_domain_test": {
+    "HARMONIXSET_test": {
+      "hr05_p": 0.2165,
+      "hr05_r": 0.4208,
+      "hr05_f": 0.28,
+      "hr30_p": 0.403,
+      "hr30_r": 0.7646,
+      "hr30_f": 0.5168,
+      "pfc_f": 0.288,
+      "nce_f": 0.5756,
+      "v_measure": 0.554,
+      "median_err_sec": 1.3139,
+      "over_seg_rate": 1.0636,
+      "under_seg_rate": 0.0035,
+      "bounds_per_min": 5.3582,
+      "abstention_coverage": 0.0,
+      "runtime_sec": 0.3881,
+      "l_measure": null,
+      "hr05_f_ci95": [
+        0.2479,
+        0.316
+      ],
+      "hr30_f_ci95": [
+        0.4873,
+        0.5496
+      ]
+    },
+    "SALAMI_IA_test": {
+      "hr05_p": 0.1281,
+      "hr05_r": 0.2332,
+      "hr05_f": 0.1585,
+      "hr30_p": 0.2815,
+      "hr30_r": 0.5025,
+      "hr30_f": 0.3461,
+      "pfc_f": 0.2809,
+      "nce_f": 0.5368,
+      "v_measure": 0.5004,
+      "median_err_sec": 2.9188,
+      "over_seg_rate": 1.1559,
+      "under_seg_rate": 0.0198,
+      "bounds_per_min": 4.2546,
+      "abstention_coverage": 0.0,
+      "runtime_sec": 0.6046,
+      "l_measure": null,
+      "hr05_f_ci95": [
+        0.126,
+        0.194
+      ],
+      "hr30_f_ci95": [
+        0.3017,
+        0.3889
+      ]
+    },
+    "SONGFORMBENCH_test": {
+      "hr05_p": 0.1686,
+      "hr05_r": 0.3386,
+      "hr05_f": 0.2202,
+      "hr30_p": 0.3417,
+      "hr30_r": 0.6499,
+      "hr30_f": 0.4378,
+      "pfc_f": 0.2979,
+      "nce_f": 0.5868,
+      "v_measure": 0.5651,
+      "median_err_sec": 1.9557,
+      "over_seg_rate": 0.9821,
+      "under_seg_rate": 0.0052,
+      "bounds_per_min": 5.3175,
+      "abstention_coverage": 0.0,
+      "runtime_sec": 0.3791,
+      "l_measure": null,
+      "hr05_f_ci95": [
+        0.1706,
+        0.2742
+      ],
+      "hr30_f_ci95": [
+        0.3806,
+        0.4901
+      ]
+    },
+    "Golden_SALAMI_36": {
+      "hr05_p": 0.1256,
+      "hr05_r": 0.2149,
+      "hr05_f": 0.1539,
+      "hr30_p": 0.313,
+      "hr30_r": 0.5123,
+      "hr30_f": 0.3762,
+      "pfc_f": 0.2788,
+      "nce_f": 0.5259,
+      "v_measure": 0.4901,
+      "median_err_sec": 2.9423,
+      "over_seg_rate": 0.9206,
+      "under_seg_rate": 0.0192,
+      "bounds_per_min": 4.334,
+      "abstention_coverage": 0.0,
+      "runtime_sec": 0.5099,
+      "l_measure": null,
+      "hr05_f_ci95": [
+        0.1167,
+        0.1947
+      ],
+      "hr30_f_ci95": [
+        0.3231,
+        0.4379
+      ]
+    }
+  }
+}

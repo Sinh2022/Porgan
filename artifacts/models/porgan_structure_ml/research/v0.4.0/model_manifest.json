@@ -1,0 +1,149 @@
+{
+  "model_id": "porgan_structure_ml",
+  "model_version": "v0.4.0",
+  "architecture_version": "hybrid_a3_v2",
+  "git_commit_sha": "01e44d51e43edd4d8b5f19eab9326849c6e4f518",
+  "build_date_utc": "2026-12-29T07:03:02.104137+00:00",
+  "onnx_opset": 18,
+  "model_sha256": "b321990dfa3ec0a429a246ace3dc4ba7f6d6001f5f3c189043892d252e7b8e14",
+  "onnx_io": {
+    "opset": 18,
+    "max_abs_diff": 0.00020528,
+    "max_abs_diff_le64": 1.454e-05,
+    "max_mean_abs_diff": 7.921e-05,
+    "cases": [
+      {
+        "n_beats": 16,
+        "pos_range": [
+          0.0,
+          1.0
+        ],
+        "max_abs_diff": 7.03e-06,
+        "mean_abs_diff": 1.42e-06
+      },
+      {
+        "n_beats": 64,
+        "pos_range": [
+          0.25,
+          0.75
+        ],
+        "max_abs_diff": 1.454e-05,
+        "mean_abs_diff": 3.84e-06
+      },
+      {
+        "n_beats": 512,
+        "pos_range": [
+          0.3,
+          0.68
+        ],
+        "max_abs_diff": 0.00020528,
+        "mean_abs_diff": 7.921e-05
+      }
+    ],
+    "inputs": {
+      "patches": {
+        "name": "patches",
+        "dtype": "float32",
+        "shape": [
+          "n_beats",
+          64,
+          128
+        ]
+      },
+      "pos": {
+        "name": "pos",
+        "dtype": "float32",
+        "shape": [
+          "n_beats"
+        ]
+      }
+    },
+    "outputs": {
+      "z_full": {
+        "name": "z_full",
+        "dtype": "float32",
+        "shape": [
+          "n_beats",
+          128
+        ]
+      },
+      "pairwise_logits": {
+        "name": "pairwise_logits",
+        "dtype": "float32",
+        "shape": [
+          "n_beats",
+          "n_beats",
+          3
+        ]
+      },
+      "boundary_logits": {
+        "name": "boundary_logits",
+        "dtype": "float32",
+        "shape": [
+          "n_beats_minus_1"
+        ]
+      },
+      "section_logits": {
+        "name": "section_logits",
+        "dtype": "float32",
+        "shape": [
+          "n_beats",
+          8
+        ]
+      }
+    }
+  },
+  "feature_config": {
+    "sample_rate": 22050,
+    "n_mels": 64,
+    "n_fft": 1024,
+    "hop_length": 256,
+    "f_min": 0.0,
+    "f_max": 11025.0,
+    "patch_frames": 128,
+    "mel_norm": "slaney",
+    "htk": false,
+    "center": true,
+    "pad_mode": "constant",
+    "beat_centering": "center_frame=round(time_sec*sr/hop_length)",
+    "embedded_input_normalization": true,
+    "patch_duration_sec": 1.4861
+  },
+  "encoder_dims": {
+    "embedding_dim": 128,
+    "coarse_dim": 64,
+    "refined_dim": 64,
+    "ssm_channels": 24
+  },
+  "max_validated_window_beats": 512,
+  "window_overlap_beats": 128,
+  "padding_policy": "edge_pad_mel_frames_and_boundary_midpoint_alignment",
+  "position_encoding_convention": "global_normalized_idx_over_N_minus_1",
+  "label_map_version": "porgan_ml_label_map_v1",
+  "pairwise_class_ids": {
+    "same_segment": 0,
+    "same_section": 1,
+    "different_section": 2
+  },
+  "calibration_method": "platt",
+  "calibration_version": "boundary_platt_v1",
+  "threshold_profile": "val_tuned_v0.4.0",
+  "supported_input_modes": [
+    "single_mix",
+    "multistem",
+    "conservative"
+  ],
+  "dataset_manifest_digest": "f143f7420024e5d0",
+  "split_counts": {
+    "train": 1020,
+    "val": 219,
+    "test": 207
+  },
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "best_val_seed": 42,
+  "license_tier": "research_only"
+}

@@ -126,6 +126,38 @@ export interface TempoMapSummary {
   mean_residual_ms: number;
 }
 
+export interface TempoMapEvent {
+  beat_position_qn: number;
+  bpm_qn: number;
+  interpolation?: string;
+  confidence?: number;
+  source?: string;
+}
+
+export interface MeterMapEvent {
+  beat_position_qn: number;
+  numerator: number;
+  denominator: number;
+  confidence?: number;
+  source?: string;
+}
+
+export interface TempoMapCompact {
+  schema_version?: number;
+  source: string;
+  project_start_sec: number;
+  first_downbeat_sec?: number | null;
+  duration_sec: number;
+  global_confidence: number;
+  is_variable_tempo: boolean;
+  tempo_range_bpm: [number, number];
+  downbeat_offset_sec: number;
+  mean_residual_ms: number;
+  warnings?: string[];
+  tempo_events: TempoMapEvent[];
+  meter_events: MeterMapEvent[];
+}
+
 export interface SongSection {
   label: string;
   start_bar: number;
@@ -137,6 +169,10 @@ export interface SongSection {
   stem_density?: number;
   boundary_confidence?: number;
   label_confidence?: number;
+  boundary_score?: number;
+  boundary_probability?: number | null;
+  label_score?: number;
+  label_source?: string;
   evidence?: SectionEvidence;
   warnings?: string[];
   cluster_id?: number;
@@ -150,6 +186,15 @@ export interface SongSection {
   end_beat_qn?: number;
   offset_from_nearest_beat_ms?: number;
   tempo_map_confidence?: number;
+  ml_boundary_score?: number | null;
+  ml_boundary_probability?: number | null;
+  ml_pair_relation?: string | null;
+  ml_pair_probs?: { same_segment?: number; same_section?: number; different_section?: number } | null;
+  ml_pair_disagreement?: boolean;
+  ml_suggested_label?: string | null;
+  ml_suggested_score?: number | null;
+  chunk_seam_nearby?: boolean;
+  phrase_prior_note?: string | null;
 }
 
 export interface GainStageConfigState {
@@ -207,6 +252,17 @@ export interface GainStageAnalysis {
   arrangement_mode?: string;
   structure_warnings?: string[];
   tempo_map_summary?: TempoMapSummary;
+  tempo_map?: TempoMapCompact | null;
+  tempo_map_hash?: string;
+  analysis_engine?: "hybrid" | "dsp" | string;
+  ml_requested?: boolean;
+  ml_status?: "used" | "fallback" | "disabled" | "shadow" | string;
+  ml_model_version?: string | null;
+  ml_model_sha256?: string | null;
+  ml_license_tier?: string | null;
+  fusion_profile?: string | null;
+  calibration_version?: string | null;
+  fallback_reason?: string | null;
   sections: SongSection[];
   tracks: GainStageTrackPlan[];
 }
@@ -380,6 +436,13 @@ export interface AudioAnalysisResult {
   arrangement_mode?: string;
   structure_warnings?: string[];
   tempo_map_summary?: TempoMapSummary;
+  tempo_map?: TempoMapCompact | null;
+  tempo_map_hash?: string;
+  analysis_engine?: "hybrid" | "dsp" | string;
+  ml_requested?: boolean;
+  ml_status?: "used" | "fallback" | "disabled" | "shadow" | string;
+  ml_model_version?: string | null;
+  fallback_reason?: string | null;
 }
 
 export interface OrganizeResult {

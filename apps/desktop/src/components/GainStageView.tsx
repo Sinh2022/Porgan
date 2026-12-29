@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { validateGainStageConfig } from "../settings/settingsValidation";
 import {
   GainStageAnalysis,
@@ -7,6 +8,7 @@ import {
   LanguageCode,
   RecentItem,
   SongSection,
+  TempoMapCompact,
 } from "../types";
 import {
   ClearIcon,
@@ -54,6 +56,55 @@ function getConfTier(conf?: number): "high" | "med" | "low" {
   if (c >= 0.7) return "high";
   if (c >= 0.45) return "med";
   return "low";
+}
+
+function barToSecViaTempoMap(bar1Based: number, tempoMap?: TempoMapCompact | null): { sec: number; qn: number } | null {
+  if (!tempoMap || !tempoMap.tempo_events || tempoMap.tempo_events.length === 0) return null;
+  const mevs = [...(tempoMap.meter_events || [{ beat_position_qn: 0, numerator: 4, denominator: 4 }])].sort(
+    (a, b) => a.beat_position_qn - b.beat_position_qn
+  );
+  const segs: Array<{ q: number; bar: number; den: number; barQn: number }> = [];
+  const fDen = Math.max(1, mevs[0].denominator || 4);
+  const fNum = Math.max(1, mevs[0].numerator || 4);
+  segs.push({ q: 0, bar: 1, den: fDen, barQn: Math.max(0.25, fNum * (4 / fDen)) });
+  for (const m of mevs) {
+    const qEv = Math.max(0, m.beat_position_qn);
+    const num = Math.max(1, m.numerator || 4);
+    const den = Math.max(1, m.denominator || 4);
+    const bqn = Math.max(0.25, num * (4 / den));
+    const last = segs[segs.length - 1];
+    if (qEv <= last.q + 1e-9) {
+      last.den = den;
+      last.barQn = bqn;
+    } else {
+      const elapsed = Math.max(1, Math.ceil((qEv - last.q) / last.barQn - 1e-9));
+      segs.push({ q: qEv, bar: last.bar + elapsed, den, barQn: bqn });
+    }
+  }
+  const bTarget = Math.max(1, Math.round(bar1Based));
+  let mIdx = 0;
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].bar <= bTarget) mIdx = i;
+  }
+  const mSeg = segs[mIdx];
+  let q = mSeg.q + (bTarget - mSeg.bar) * mSeg.barQn;
+  if (mIdx + 1 < segs.length && q > segs[mIdx + 1].q) q = segs[mIdx + 1].q;
+
+  const tevs = [...tempoMap.tempo_events].sort((a, b) => a.beat_position_qn - b.beat_position_qn);
+  let tCur = tempoMap.project_start_sec || 0;
+  let qCur = tevs[0].beat_position_qn || 0;
+  let tOut = tCur;
+  for (let k = 0; k < tevs.length; k++) {
+    const bpmK = Math.max(20, tevs[k].bpm_qn);
+    const qNext = k + 1 < tevs.length ? tevs[k + 1].beat_position_qn : Number.POSITIVE_INFINITY;
+    if (q <= qNext) {
+      tOut = tCur + (q - qCur) * (60 / bpmK);
+      break;
+    }
+    tCur += Math.max(0, qNext - qCur) * (60 / bpmK);
+    qCur = qNext;
+  }
+  return { sec: Number(Math.max(0, tOut).toFixed(4)), qn: Number(Math.max(0, q).toFixed(4)) };
 }
 
 interface GainStageViewProps {
@@ -221,6 +272,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   const hasLowConfMarker = analysis.sections.some(
     (s) => s.source !== "user_edited" && (s.label_confidence ?? 1.0) < 0.45
   );
+  const hasLowBoundMarker = analysis.sections.some(
+    (s) => s.source !== "user_edited" && (s.boundary_confidence ?? 1.0) < 0.45
+  );
   const selectedSec =
     selectedSegIdx !== null && selectedSegIdx >= 0 && selectedSegIdx < analysis.sections.length
       ? analysis.sections[selectedSegIdx]
@@ -248,6 +302,31 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
     onUpdateSections(nextSecs);
   };
 
+  const dispatchBackendSectionEdit = async (
+    action: "resnap" | "edit_bar" | "split" | "add",
+    params: Record<string, unknown>
+  ): Promise<SongSection[] | null> => {
+    try {
+      const res = await invoke<{ sections: SongSection[] }>("resolve_section_edits", {
+        payload: {
+          sections: analysis.sections,
+          tempo_map: analysis.tempo_map ?? null,
+          bpm: analysis.bpm,
+          time_sig: analysis.time_sig,
+          action,
+          params,
+        },
+      });
+      if (res && Array.isArray(res.sections)) {
+        commitSections(res.sections);
+        return res.sections;
+      }
+    } catch {
+      // Standalone browser preview fallback below uses piecewise TempoMap (never scalar BPM)
+    }
+    return null;
+  };
+
   const handleSnapPolicyChange = (mode: "auto" | "off" | "beat" | "bar") => {
     setSnapPolicy(mode);
     if (!detectedSnapRef.current || detectedSnapRef.current.path !== analysis.path) {
@@ -261,57 +340,41 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
         })),
       };
     }
-    const bps = analysis.bpm / 60.0;
-    const tsParts = (analysis.time_sig || "4/4").split("/");
-    const num = Math.max(1, Number(tsParts[0]) || 4);
-    const den = Math.max(1, Number(tsParts[1]) || 4);
-    const beatSec = 1.0 / Math.max(0.1, bps);
-    const barSec = beatSec * num * (4.0 / den);
-    const offsetSec = analysis.tempo_map_summary?.downbeat_offset_sec ?? 0;
-    const isVar = Boolean(analysis.tempo_map_summary?.is_variable_tempo);
-    const next = analysis.sections.map((s, idx) => {
-      if (s.source === "user_edited") return s;
-      const rStart = s.raw_start_sec ?? s.start_sec;
-      const rEnd = s.raw_end_sec ?? s.end_sec;
-      const orig = detectedSnapRef.current?.sections[idx];
-      let nextStart = rStart;
-      let nextEnd = rEnd;
-      let nextSnapMode: string = mode;
-      let nextSnapDeltaMs = 0;
-      if (mode === "auto") {
-        nextStart = orig ? orig.start_sec : rStart;
-        nextEnd = orig ? orig.end_sec : rEnd;
-        nextSnapMode = orig?.snap_mode ?? "auto";
-        nextSnapDeltaMs = orig?.snap_delta_ms ?? Math.round((nextStart - rStart) * 1000);
-      } else if (mode === "beat") {
-        nextStart =
-          s.offset_from_nearest_beat_ms != null
-            ? Math.max(0, rStart - s.offset_from_nearest_beat_ms / 1000.0)
-            : Math.max(0, offsetSec + Math.round((rStart - offsetSec) / beatSec) * beatSec);
-        nextEnd = Math.max(nextStart + 0.1, offsetSec + Math.round((rEnd - offsetSec) / beatSec) * beatSec);
-        nextSnapDeltaMs = Math.round((nextStart - rStart) * 1000);
-      } else if (mode === "bar") {
-        if (isVar && orig) {
-          nextStart =
-            orig.snap_mode === "bar"
-              ? orig.start_sec
-              : Math.max(0, rStart - (s.offset_from_nearest_beat_ms ?? 0) / 1000.0);
-          nextEnd = orig.end_sec ?? rEnd;
-        } else {
-          nextStart = Math.max(0, offsetSec + (s.start_bar - 1) * barSec);
-          nextEnd = Math.max(nextStart + 0.1, offsetSec + (s.end_bar - 1) * barSec);
+    void dispatchBackendSectionEdit("resnap", {
+      snap_mode: mode,
+      detected_origin: detectedSnapRef.current?.sections || [],
+    }).then((resolved) => {
+      if (resolved) return;
+      const next = analysis.sections.map((s, idx) => {
+        if (s.source === "user_edited") return s;
+        const rStart = s.raw_start_sec ?? s.start_sec;
+        const rEnd = s.raw_end_sec ?? s.end_sec;
+        const orig = detectedSnapRef.current?.sections[idx];
+        let nextStart = rStart;
+        let nextEnd = rEnd;
+        let nextSnapMode: string = mode;
+        if (mode === "auto" && orig) {
+          nextStart = orig.start_sec;
+          nextEnd = orig.end_sec;
+          nextSnapMode = orig.snap_mode ?? "auto";
+        } else if (mode === "bar") {
+          const pS = barToSecViaTempoMap(s.start_bar, analysis.tempo_map);
+          const pE = barToSecViaTempoMap(s.end_bar, analysis.tempo_map);
+          if (pS && pE) {
+            nextStart = pS.sec;
+            nextEnd = Math.max(nextStart + 0.05, pE.sec);
+          }
         }
-        nextSnapDeltaMs = Math.round((nextStart - rStart) * 1000);
-      }
-      return {
-        ...s,
-        start_sec: Number(nextStart.toFixed(4)),
-        end_sec: Number(nextEnd.toFixed(4)),
-        snap_mode: nextSnapMode,
-        snap_delta_ms: nextSnapDeltaMs,
-      };
+        return {
+          ...s,
+          start_sec: Number(nextStart.toFixed(4)),
+          end_sec: Number(Math.max(nextStart + 0.05, nextEnd).toFixed(4)),
+          snap_mode: nextSnapMode,
+          snap_delta_ms: Math.round((nextStart - rStart) * 1000),
+        };
+      });
+      commitSections(next);
     });
-    commitSections(next);
   };
 
   const handleLabelChange = (idx: number, label: string) => {
@@ -322,6 +385,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             label,
             color_hex: SECTION_COLORS[label] || s.color_hex,
             label_confidence: 1.0,
+            label_source: "user_edited",
             source: "user_edited" as const,
           }
         : s
@@ -331,55 +395,61 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 
   const handleBarChange = (idx: number, barVal: number) => {
     if (Number.isNaN(barVal) || barVal < 1) return;
-    const bps = analysis.bpm / 60.0;
-    const tsParts = (analysis.time_sig || "4/4").split("/");
-    const num = Math.max(1, Number(tsParts[0]) || 4);
-    const den = Math.max(1, Number(tsParts[1]) || 4);
-    const barSec = (1.0 / bps) * num * (4.0 / den);
-    const next = analysis.sections
-      .map((s, i) =>
-        i === idx
-          ? {
-              ...s,
-              start_bar: barVal,
-              start_sec: (barVal - 1) * barSec,
-              boundary_confidence: 1.0,
-              source: "user_edited" as const,
-            }
-          : s
-      )
-      .sort((a, b) => a.start_bar - b.start_bar);
-    for (let i = 0; i < next.length - 1; i++) {
-      next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
-    }
-    commitSections(next);
+    void dispatchBackendSectionEdit("edit_bar", { index: idx, start_bar: barVal }).then((resolved) => {
+      if (resolved) return;
+      const mapped = barToSecViaTempoMap(barVal, analysis.tempo_map);
+      if (!mapped) return;
+      const next = analysis.sections
+        .map((s, i) =>
+          i === idx
+            ? {
+                ...s,
+                start_bar: barVal,
+                start_sec: mapped.sec,
+                raw_start_sec: mapped.sec,
+                start_beat_qn: mapped.qn,
+                boundary_confidence: 1.0,
+                snap_delta_ms: 0,
+                source: "user_edited" as const,
+              }
+            : s
+        )
+        .sort((a, b) => a.start_sec - b.start_sec);
+      for (let i = 0; i < next.length - 1; i++) {
+        next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
+      }
+      commitSections(next);
+    });
   };
 
   const handleSplitSection = (idx: number) => {
     const sec = analysis.sections[idx];
     if (!sec || sec.end_bar - sec.start_bar < 2) return;
-    const midBar = sec.start_bar + Math.floor((sec.end_bar - sec.start_bar) / 2);
-    const bps = analysis.bpm / 60.0;
-    const tsParts = (analysis.time_sig || "4/4").split("/");
-    const num = Math.max(1, Number(tsParts[0]) || 4);
-    const den = Math.max(1, Number(tsParts[1]) || 4);
-    const barSec = (1.0 / bps) * num * (4.0 / den);
-    const midSec = (midBar - 1) * barSec;
-    const left: SongSection = {
-      ...sec,
-      end_bar: midBar,
-      end_sec: midSec,
-      source: "user_edited",
-    };
-    const right: SongSection = {
-      ...sec,
-      start_bar: midBar,
-      start_sec: midSec,
-      boundary_confidence: 1.0,
-      source: "user_edited",
-    };
-    const next = [...analysis.sections.slice(0, idx), left, right, ...analysis.sections.slice(idx + 1)];
-    commitSections(next);
+    void dispatchBackendSectionEdit("split", { index: idx }).then((resolved) => {
+      if (resolved) return;
+      const midBar = sec.start_bar + Math.floor((sec.end_bar - sec.start_bar) / 2);
+      const mapped = barToSecViaTempoMap(midBar, analysis.tempo_map);
+      if (!mapped) return;
+      const left: SongSection = {
+        ...sec,
+        end_bar: midBar,
+        end_sec: mapped.sec,
+        raw_end_sec: mapped.sec,
+        end_beat_qn: mapped.qn,
+        source: "user_edited",
+      };
+      const right: SongSection = {
+        ...sec,
+        start_bar: midBar,
+        start_sec: mapped.sec,
+        raw_start_sec: mapped.sec,
+        start_beat_qn: mapped.qn,
+        boundary_confidence: 1.0,
+        snap_delta_ms: 0,
+        source: "user_edited",
+      };
+      commitSections([...analysis.sections.slice(0, idx), left, right, ...analysis.sections.slice(idx + 1)]);
+    });
   };
 
   const handleMergeNext = (idx: number) => {
@@ -390,6 +460,8 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
       ...cur,
       end_bar: nxt.end_bar,
       end_sec: nxt.end_sec,
+      raw_end_sec: nxt.raw_end_sec ?? nxt.end_sec,
+      end_beat_qn: nxt.end_beat_qn,
       source: "user_edited",
     };
     const next = [...analysis.sections.slice(0, idx), merged, ...analysis.sections.slice(idx + 2)];
@@ -407,29 +479,37 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 
   const handleAddSection = () => {
     const sb = Math.max(1, parseInt(newMarkerBar, 10) || 1);
-    const bps = analysis.bpm / 60.0;
-    const tsParts = (analysis.time_sig || "4/4").split("/");
-    const num = Math.max(1, Number(tsParts[0]) || 4);
-    const den = Math.max(1, Number(tsParts[1]) || 4);
-    const barSec = (1.0 / bps) * num * (4.0 / den);
-    const added: SongSection = {
-      label: newMarkerLabel,
-      start_bar: sb,
-      end_bar: sb + 8,
-      start_sec: (sb - 1) * barSec,
-      end_sec: (sb + 7) * barSec,
-      color_hex: SECTION_COLORS[newMarkerLabel] || "#64748B",
-      boundary_confidence: 1.0,
-      label_confidence: 1.0,
-      source: "user_edited",
-    };
-    const next = [...analysis.sections.filter((s) => s.start_bar !== sb), added].sort(
-      (a, b) => a.start_bar - b.start_bar
-    );
-    for (let i = 0; i < next.length - 1; i++) {
-      next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
-    }
-    commitSections(next);
+    void dispatchBackendSectionEdit("add", { start_bar: sb, label: newMarkerLabel }).then((resolved) => {
+      if (resolved) return;
+      const pS = barToSecViaTempoMap(sb, analysis.tempo_map);
+      const pE = barToSecViaTempoMap(sb + 8, analysis.tempo_map);
+      if (!pS || !pE) return;
+      const added: SongSection = {
+        label: newMarkerLabel,
+        start_bar: sb,
+        end_bar: sb + 8,
+        start_sec: pS.sec,
+        end_sec: Math.max(pS.sec + 0.05, pE.sec),
+        raw_start_sec: pS.sec,
+        raw_end_sec: Math.max(pS.sec + 0.05, pE.sec),
+        start_beat_qn: pS.qn,
+        end_beat_qn: pE.qn,
+        snap_mode: "bar",
+        snap_delta_ms: 0,
+        color_hex: SECTION_COLORS[newMarkerLabel] || "#64748B",
+        boundary_confidence: 1.0,
+        label_confidence: 1.0,
+        label_source: "user_edited",
+        source: "user_edited",
+      };
+      const next = [...analysis.sections.filter((s) => s.start_bar !== sb), added].sort(
+        (a, b) => a.start_sec - b.start_sec
+      );
+      for (let i = 0; i < next.length - 1; i++) {
+        next[i] = { ...next[i], end_bar: next[i + 1].start_bar, end_sec: next[i + 1].start_sec };
+      }
+      commitSections(next);
+    });
   };
 
   return (
@@ -525,6 +605,34 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                   Offset +{Math.round((analysis.tempo_map_summary?.downbeat_offset_sec ?? 0) * 1000)}ms
                 </span>
               )}
+            {analysis.analysis_engine === "hybrid" && (
+              <span
+                className="gs-adaptive-badge"
+                title={`Hybrid DSP + ML ${analysis.ml_model_version ?? ""} (${analysis.fusion_profile ?? "auto"})`}
+              >
+                Hybrid ML {analysis.ml_model_version ?? ""}
+              </span>
+            )}
+            {analysis.ml_status === "fallback" && (
+              <span
+                className="gs-review-badge"
+                title={isVi ? `Quay về DSP: ${analysis.fallback_reason ?? "UNKNOWN"}` : `DSP Fallback: ${analysis.fallback_reason ?? "UNKNOWN"}`}
+              >
+                DSP Fallback{analysis.fallback_reason ? `: ${analysis.fallback_reason}` : ""}
+              </span>
+            )}
+            {hasLowBoundMarker && (
+              <span
+                className="gs-review-badge"
+                title={
+                  isVi
+                    ? "Có boundary độ tin cậy thấp (<45%) — độc lập với nhãn section"
+                    : "Some boundaries have low confidence (<45%) — separate from label confidence"
+                }
+              >
+                {isVi ? "Boundary thấp" : "Low Boundary"}
+              </span>
+            )}
             {hasLowConfMarker && (
               <span
                 className="gs-review-badge"
@@ -678,19 +786,49 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               Boundary: {Math.round((selectedSec.boundary_confidence ?? 1.0) * 100)}%
             </span>
             <span className="gs-ev-item">
-              Label: {Math.round((selectedSec.label_confidence ?? 1.0) * 100)}%
+              Label: {Math.round((selectedSec.label_confidence ?? 1.0) * 100)}% ({selectedSec.label_source === "user_edited" ? "User" : "A0 DSP"})
             </span>
             <span className="gs-ev-item">
               {selectedSec.source === "user_edited" ? "User edited" : "Detected"}
             </span>
             {selectedSec.evidence && (
               <>
-                <span className="gs-ev-item">Nov: {Math.round((selectedSec.evidence.novelty ?? 0) * 100)}%</span>
+                <span className="gs-ev-item gs-ev-meter">
+                  DSP Nov: {Math.round((selectedSec.evidence.novelty ?? 0) * 100)}%
+                  <span className="gs-mini-bar">
+                    <span style={{ width: `${Math.round((selectedSec.evidence.novelty ?? 0) * 100)}%` }} />
+                  </span>
+                </span>
                 <span className="gs-ev-item">Rep: {Math.round((selectedSec.evidence.repetition ?? 0) * 100)}%</span>
                 <span className="gs-ev-item">Eng: {Math.round((selectedSec.evidence.energy_contrast ?? 0) * 100)}%</span>
                 <span className="gs-ev-item">Role: {Math.round((selectedSec.evidence.role_contrast ?? 0) * 100)}%</span>
                 <span className="gs-ev-item">Harm: {Math.round((selectedSec.evidence.harmonic_contrast ?? 0) * 100)}%</span>
               </>
+            )}
+            {selectedSec.ml_boundary_score !== null && selectedSec.ml_boundary_score !== undefined && (
+              <span className="gs-ev-item">
+                ML Score: {selectedSec.ml_boundary_score.toFixed(2)}
+                {selectedSec.ml_boundary_probability === null || selectedSec.ml_boundary_probability === undefined ? " (uncalibrated)" : ""}
+              </span>
+            )}
+            {selectedSec.ml_boundary_probability !== null && selectedSec.ml_boundary_probability !== undefined && (
+              <span className="gs-ev-item">
+                ML Prob: {Math.round(selectedSec.ml_boundary_probability * 100)}%
+              </span>
+            )}
+            {selectedSec.ml_pair_relation && (
+              <span className={`gs-ev-item${selectedSec.ml_pair_disagreement ? " gs-ev-warn" : ""}`}>
+                Pair: {selectedSec.ml_pair_relation}
+                {selectedSec.ml_pair_disagreement ? " (disagree)" : ""}
+              </span>
+            )}
+            {selectedSec.ml_suggested_label && selectedSec.ml_suggested_label !== selectedSec.label && (
+              <span className="gs-ev-item">
+                ML hint (diag): {selectedSec.ml_suggested_label}
+              </span>
+            )}
+            {selectedSec.phrase_prior_note && (
+              <span className="gs-ev-item">Phrase: {selectedSec.phrase_prior_note}</span>
             )}
             {selectedSec.cluster_id !== undefined && selectedSec.cluster_id >= 0 && (
               <span className="gs-ev-item">Group #{selectedSec.cluster_id + 1}</span>
@@ -703,6 +841,11 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                 Raw: {selectedSec.raw_start_sec.toFixed(2)}s
               </span>
             )}
+            {selectedSec.start_beat_qn !== undefined && (
+              <span className="gs-ev-item">
+                QN: {selectedSec.start_beat_qn.toFixed(1)}
+              </span>
+            )}
             {selectedSec.snap_mode && (
               <span className="gs-ev-item">
                 Snap: {selectedSec.snap_mode}
@@ -712,7 +855,19 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             {selectedSec.tempo_map_confidence !== undefined && (
               <span className="gs-ev-item">
                 Grid: {Math.round(selectedSec.tempo_map_confidence * 100)}%
+                {analysis.tempo_map_summary?.tempo_range_bpm
+                  ? ` (${analysis.tempo_map_summary.tempo_range_bpm[0]}–${analysis.tempo_map_summary.tempo_range_bpm[1]} BPM)`
+                  : ""}
               </span>
+            )}
+            {(analysis.ml_model_version || analysis.ml_status) && (
+              <span className="gs-ev-item">
+                Model: {analysis.ml_model_version ?? "A0 DSP"} [{analysis.ml_status ?? "disabled"}]
+                {analysis.ml_license_tier ? ` • ${analysis.ml_license_tier}` : ""}
+              </span>
+            )}
+            {selectedSec.chunk_seam_nearby && (
+              <span className="gs-ev-warn">Near chunk seam</span>
             )}
             {selectedSec.warnings && selectedSec.warnings.length > 0 && (
               <span className="gs-ev-warn">{selectedSec.warnings.join("; ")}</span>

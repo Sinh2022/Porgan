@@ -128,6 +128,7 @@ def main():
             "detect-bpm",
             "analyze-audio",
             "detect-structure",
+            "resolve-section-edits",
             "analyze-gainstage",
             "run-gainstage",
             "organize",
@@ -232,15 +233,49 @@ def main():
             struct_warnings: list[str] = []
             arrangement_mode = "aligned_stems"
             tempo_map_summary: dict = {}
+            tempo_map_compact = None
+            struct_meta: dict = {
+                "analysis_engine": "dsp",
+                "ml_requested": False,
+                "ml_status": "disabled",
+                "ml_model_version": None,
+                "ml_model_sha256": None,
+                "ml_license_tier": None,
+                "fusion_profile": None,
+                "calibration_version": None,
+                "fallback_reason": None,
+                "tempo_map_hash": "",
+            }
             if req.get("include_structure") and wav_paths:
+                from engine.dsp.structure import StructureConfig
+
                 track_meta = req.get("track_meta")
                 struct_inputs = track_meta if track_meta else wav_paths
                 bpm_for_struct = float(req.get("bpm_override") or bpm_info["bpm"] or 120.0)
-                st_res = analyze_song_structure(struct_inputs, bpm_for_struct, arrangement_mode="aligned_stems")
+                ml_mode_req = str(req.get("ml_mode") or "off").strip().lower()
+                st_cfg = StructureConfig(
+                    ml_mode=ml_mode_req if ml_mode_req in ("off", "shadow", "hybrid") else "off",
+                    ml_model_dir=req.get("ml_model_dir"),
+                    allow_research_models=bool(req.get("allow_research_models", False)),
+                )
+                st_res = analyze_song_structure(struct_inputs, bpm_for_struct, arrangement_mode="aligned_stems", config=st_cfg)
                 sections_out = [s.to_dict() for s in st_res.sections]
                 struct_warnings = list(st_res.warnings)
                 arrangement_mode = st_res.arrangement_mode
                 tempo_map_summary = dict(st_res.tempo_map_summary or {})
+                tempo_map_compact = st_res.tempo_map.to_compact_dict() if st_res.tempo_map is not None else None
+                struct_meta = {
+                    "analysis_engine": st_res.analysis_engine,
+                    "ml_requested": bool(st_res.ml_requested),
+                    "ml_status": st_res.ml_status,
+                    "ml_model_version": st_res.ml_model_version,
+                    "ml_model_sha256": st_res.ml_model_sha256,
+                    "ml_license_tier": st_res.ml_license_tier,
+                    "fusion_profile": st_res.fusion_profile,
+                    "calibration_version": st_res.calibration_version,
+                    "fallback_reason": st_res.fallback_reason,
+                    "tempo_map_hash": st_res.tempo_map_hash,
+                }
             _emit(
                 {
                     "type": "result",
@@ -259,6 +294,8 @@ def main():
                         "arrangement_mode": arrangement_mode,
                         "structure_warnings": struct_warnings,
                         "tempo_map_summary": tempo_map_summary,
+                        "tempo_map": tempo_map_compact,
+                        **struct_meta,
                     },
                 }
             )
@@ -285,7 +322,13 @@ def main():
                 arrangement_mode = str(tl_info.get("arrangement_mode") or "source_audio_only")
                 warnings_out = list(tl_info.get("warnings") or [])
             snap_mode = str(req.get("snap_mode") or "auto").strip().lower()
-            st_cfg = StructureConfig(snap_mode=snap_mode if snap_mode in ("auto", "off", "beat", "bar") else "auto")
+            ml_mode_req = str(req.get("ml_mode") or "off").strip().lower()
+            st_cfg = StructureConfig(
+                snap_mode=snap_mode if snap_mode in ("auto", "off", "beat", "bar") else "auto",
+                ml_mode=ml_mode_req if ml_mode_req in ("off", "shadow", "hybrid") else "off",
+                ml_model_dir=req.get("ml_model_dir"),
+                allow_research_models=bool(req.get("allow_research_models", False)),
+            )
             st_res = analyze_song_structure(
                 items,
                 bpm_val,
@@ -306,8 +349,34 @@ def main():
                     "arrangement_mode": st_res.arrangement_mode,
                     "warnings": st_res.warnings,
                     "tempo_map_summary": st_res.tempo_map_summary,
+                    "tempo_map": st_res.tempo_map.to_compact_dict() if st_res.tempo_map is not None else None,
+                    "tempo_map_hash": st_res.tempo_map_hash,
+                    "analysis_engine": st_res.analysis_engine,
+                    "ml_requested": bool(st_res.ml_requested),
+                    "ml_status": st_res.ml_status,
+                    "ml_model_version": st_res.ml_model_version,
+                    "ml_model_sha256": st_res.ml_model_sha256,
+                    "ml_license_tier": st_res.ml_license_tier,
+                    "fusion_profile": st_res.fusion_profile,
+                    "calibration_version": st_res.calibration_version,
+                    "fallback_reason": st_res.fallback_reason,
+                    "ml_diagnostics": st_res.ml_diagnostics,
                 },
             })
+            return
+
+        if args.command == "resolve-section-edits":
+            from engine.dsp.structure import resolve_section_edit_action
+
+            data = resolve_section_edit_action(
+                sections_raw=req.get("sections") or [],
+                tempo_map_dict=req.get("tempo_map"),
+                bpm=float(req.get("bpm") or 120.0),
+                time_sig=str(req.get("time_sig") or "4/4"),
+                action=str(req.get("action") or ""),
+                params=req.get("params") or {},
+            )
+            _emit({"type": "result", "ok": True, "data": data})
             return
 
         if args.command == "analyze-gainstage":
@@ -319,6 +388,10 @@ def main():
                     cfg=gcfg,
                     sections_override=req.get("sections_override"),
                     mode_overrides=req.get("mode_overrides"),
+                    tempo_map_override=req.get("tempo_map_override"),
+                    ml_mode=str(req.get("ml_mode") or "off"),
+                    ml_model_dir=req.get("ml_model_dir"),
+                    allow_research_models=bool(req.get("allow_research_models", False)),
                 )
             _emit_progress("done", 100, "Phân tích Gain-Staging hoàn tất!")
             _emit({"type": "result", "ok": True, "data": data})

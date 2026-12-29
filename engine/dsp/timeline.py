@@ -861,6 +861,35 @@ def extract_project_timeline(in_path: str, group_vocals: bool = True) -> dict[st
     if arrangement_mode == "source_audio_only":
         warnings.append(SOURCE_AUDIO_ONLY_WARNING)
 
+    # Declare host meter-automation limitation explicitly if multiple time signatures exist
+    try:
+        has_multi_meter = False
+        if ext == ".rpp":
+            with open(in_path, "r", encoding="utf-8", errors="ignore") as f:
+                has_multi_meter = sum(1 for ln in f if "TEMPOENVEX" in ln or ln.lstrip().startswith("PT ")) > 2
+                # Only warn when actual time-sig num/den varies across lines
+                if has_multi_meter:
+                    f.seek(0)
+                    sigs = set()
+                    for ln in f:
+                        ls = ln.strip()
+                        if ls.startswith("PT "):
+                            toks = ls.split()
+                            if len(toks) >= 6:
+                                sigs.add((toks[4], toks[5]))
+                    has_multi_meter = len(sigs) > 1
+        elif ext == ".dawproject":
+            import zipfile, xml.etree.ElementTree as ET
+            with zipfile.ZipFile(in_path, "r") as zf:
+                if "project.xml" in zf.namelist():
+                    xroot = ET.fromstring(zf.read("project.xml"))
+                    ts_pts = xroot.findall(".//TimeSignatureAutomation/*") + xroot.findall(".//Points[@unit='timeSignature']/*")
+                    has_multi_meter = len(ts_pts) > 1
+        if has_multi_meter:
+            warnings.append("Host meter automation unsupported for full meter map; preserving initial meter.")
+    except Exception:
+        pass
+
     return {
         "bpm": bpm,
         "time_sig_num": ts_num,

@@ -33,3 +33,18 @@ desktop.ini
 *.log
 
 .brain/*.lock
+
+# ML Training & Validation (never commit venvs, caches, audio, or raw checkpoints)
+tools/training/.venv/
+tools/training/**/cache/
+**/cache/
+data_cache/
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.npz
+*.npy
+artifacts/models/porgan_structure_ml/**/model.safetensors
+artifacts/models/porgan_structure_ml/research/**/*.onnx
+artifacts/reports/ia_metadata_cache/

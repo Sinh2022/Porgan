@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import array
 import bisect
+import hashlib
+import json
 import math
 import operator
 from dataclasses import dataclass, field
@@ -34,6 +36,29 @@ class BeatAnchor:
     source_role: str = "mix"
     is_user_locked: bool = False
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "time_sec": float(self.time_sec),
+            "beat_position_qn": float(self.beat_position_qn),
+            "is_downbeat": None if self.is_downbeat is None else bool(self.is_downbeat),
+            "onset_strength": float(self.onset_strength),
+            "confidence": float(self.confidence),
+            "source_role": str(self.source_role),
+            "is_user_locked": bool(self.is_user_locked),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BeatAnchor:
+        return cls(
+            time_sec=float(data["time_sec"]),
+            beat_position_qn=float(data["beat_position_qn"]),
+            is_downbeat=None if data.get("is_downbeat") is None else bool(data["is_downbeat"]),
+            onset_strength=float(data.get("onset_strength", 0.0)),
+            confidence=float(data.get("confidence", 1.0)),
+            source_role=str(data.get("source_role", "mix")),
+            is_user_locked=bool(data.get("is_user_locked", False)),
+        )
+
 
 @dataclass
 class TempoEvent:
@@ -43,6 +68,25 @@ class TempoEvent:
     confidence: float = 1.0
     source: str = "detected"
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "beat_position_qn": float(self.beat_position_qn),
+            "bpm_qn": float(self.bpm_qn),
+            "interpolation": str(self.interpolation),
+            "confidence": float(self.confidence),
+            "source": str(self.source),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TempoEvent:
+        return cls(
+            beat_position_qn=float(data["beat_position_qn"]),
+            bpm_qn=float(data["bpm_qn"]),
+            interpolation=str(data.get("interpolation", "step")),
+            confidence=float(data.get("confidence", 1.0)),
+            source=str(data.get("source", "detected")),
+        )
+
 
 @dataclass
 class MeterEvent:
@@ -51,6 +95,25 @@ class MeterEvent:
     denominator: int
     confidence: float = 1.0
     source: str = "daw_map"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "beat_position_qn": float(self.beat_position_qn),
+            "numerator": int(self.numerator),
+            "denominator": int(self.denominator),
+            "confidence": float(self.confidence),
+            "source": str(self.source),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MeterEvent:
+        return cls(
+            beat_position_qn=float(data["beat_position_qn"]),
+            numerator=int(data["numerator"]),
+            denominator=int(data["denominator"]),
+            confidence=float(data.get("confidence", 1.0)),
+            source=str(data.get("source", "daw_map")),
+        )
 
 
 @dataclass
@@ -73,6 +136,12 @@ class TempoMap:
     _seg_t: list[float] = field(default_factory=list, repr=False)
     _seg_q: list[float] = field(default_factory=list, repr=False)
     _seg_bpm: list[float] = field(default_factory=list, repr=False)
+    # Precomputed cumulative meter segments for monotonic multi-meter bar/beat conversion
+    _m_q: list[float] = field(default_factory=list, repr=False)
+    _m_bar: list[int] = field(default_factory=list, repr=False)
+    _m_num: list[int] = field(default_factory=list, repr=False)
+    _m_den: list[int] = field(default_factory=list, repr=False)
+    _m_bar_qn: list[float] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         self._rebuild_index()
@@ -97,6 +166,50 @@ class TempoMap:
             self._seg_q.append(q_cur)
             self._seg_bpm.append(max(20.0, float(evs[k + 1].bpm_qn)))
 
+        # Build sorted cumulative meter anchors (bars never reset across meter changes)
+        mevs = sorted(self.meter_events or [], key=lambda m: float(m.beat_position_qn))
+        if not mevs:
+            mevs = [MeterEvent(0.0, 4, 4, 1.0, "fallback")]
+            self.meter_events = mevs
+        m_q: list[float] = []
+        m_bar: list[int] = []
+        m_num: list[int] = []
+        m_den: list[int] = []
+        m_bar_qn: list[float] = []
+
+        first_num = max(1, int(mevs[0].numerator))
+        first_den = max(1, int(mevs[0].denominator))
+        first_bqn = _bar_qn_len(first_num, first_den)
+        m_q.append(0.0)
+        m_bar.append(1)
+        m_num.append(first_num)
+        m_den.append(first_den)
+        m_bar_qn.append(first_bqn)
+
+        for mev in mevs:
+            q_ev = max(0.0, float(mev.beat_position_qn))
+            num_ev = max(1, int(mev.numerator))
+            den_ev = max(1, int(mev.denominator))
+            bqn_ev = _bar_qn_len(num_ev, den_ev)
+            if q_ev <= m_q[-1] + 1e-9:
+                m_num[-1] = num_ev
+                m_den[-1] = den_ev
+                m_bar_qn[-1] = bqn_ev
+                continue
+            dq_m = q_ev - m_q[-1]
+            n_elapsed = max(1, int(math.ceil(dq_m / m_bar_qn[-1] - 1e-9)))
+            m_q.append(q_ev)
+            m_bar.append(m_bar[-1] + n_elapsed)
+            m_num.append(num_ev)
+            m_den.append(den_ev)
+            m_bar_qn.append(bqn_ev)
+
+        self._m_q = m_q
+        self._m_bar = m_bar
+        self._m_num = m_num
+        self._m_den = m_den
+        self._m_bar_qn = m_bar_qn
+
     def to_summary_dict(self) -> dict[str, Any]:
         return {
             "source": self.source,
@@ -106,6 +219,79 @@ class TempoMap:
             "global_confidence": round(float(self.global_confidence), 4),
             "mean_residual_ms": round(float(self.mean_residual_ms), 2),
         }
+
+    def to_compact_dict(self) -> dict[str, Any]:
+        """Export exact piecewise coordinate model without raw beat_anchors (<2 KB IPC payload)."""
+        return {
+            "schema_version": int(self.schema_version),
+            "source": str(self.source),
+            "project_start_sec": float(self.project_start_sec),
+            "first_downbeat_sec": None if self.first_downbeat_sec is None else float(self.first_downbeat_sec),
+            "duration_sec": float(self.duration_sec),
+            "global_confidence": float(self.global_confidence),
+            "is_variable_tempo": bool(self.is_variable_tempo),
+            "tempo_range_bpm": [float(self.tempo_range_bpm[0]), float(self.tempo_range_bpm[1])],
+            "downbeat_offset_sec": float(self.downbeat_offset_sec),
+            "mean_residual_ms": float(self.mean_residual_ms),
+            "warnings": [str(w) for w in (self.warnings or [])],
+            "beat_anchors": [],
+            "tempo_events": [e.to_dict() for e in (self.tempo_events or [])],
+            "meter_events": [m.to_dict() for m in (self.meter_events or [])],
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        """Export a read-only JSON-serializable representation of this TempoMap."""
+        out = self.to_compact_dict()
+        out["beat_anchors"] = [a.to_dict() for a in (self.beat_anchors or [])]
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TempoMap:
+        """Reconstruct a TempoMap from a serialized dictionary."""
+        tr = data.get("tempo_range_bpm", [120.0, 120.0])
+        return cls(
+            beat_anchors=[BeatAnchor.from_dict(a) for a in data.get("beat_anchors", [])],
+            tempo_events=[TempoEvent.from_dict(e) for e in data.get("tempo_events", [])],
+            meter_events=[MeterEvent.from_dict(m) for m in data.get("meter_events", [])],
+            project_start_sec=float(data.get("project_start_sec", 0.0)),
+            first_downbeat_sec=None if data.get("first_downbeat_sec") is None else float(data["first_downbeat_sec"]),
+            duration_sec=float(data.get("duration_sec", 0.0)),
+            global_confidence=float(data.get("global_confidence", 0.5)),
+            source=str(data.get("source", "daw_map")),
+            is_variable_tempo=bool(data.get("is_variable_tempo", False)),
+            tempo_range_bpm=(float(tr[0]), float(tr[1])),
+            downbeat_offset_sec=float(data.get("downbeat_offset_sec", 0.0)),
+            mean_residual_ms=float(data.get("mean_residual_ms", 0.0)),
+            warnings=[str(w) for w in data.get("warnings", [])],
+            schema_version=int(data.get("schema_version", 1)),
+        )
+
+
+def tempo_map_hash(tmap: TempoMap) -> str:
+    """Deterministic 16-hex SHA256 digest of a TempoMap's coordinate mapping."""
+    canonical = {
+        "project_start_sec": round(float(tmap.project_start_sec), 6),
+        "first_downbeat_sec": None if tmap.first_downbeat_sec is None else round(float(tmap.first_downbeat_sec), 6),
+        "duration_sec": round(float(tmap.duration_sec), 6),
+        "tempo_events": [
+            {
+                "q": round(float(e.beat_position_qn), 6),
+                "b": round(float(e.bpm_qn), 4),
+                "i": str(e.interpolation),
+            }
+            for e in sorted(tmap.tempo_events or [], key=lambda x: float(x.beat_position_qn))
+        ],
+        "meter_events": [
+            {
+                "q": round(float(m.beat_position_qn), 6),
+                "n": int(m.numerator),
+                "d": int(m.denominator),
+            }
+            for m in sorted(tmap.meter_events or [], key=lambda x: float(x.beat_position_qn))
+        ],
+    }
+    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def build_constant_tempo_map(
@@ -159,46 +345,125 @@ def beat_position_to_time(beat_qn: float, tmap: TempoMap) -> float:
 
 
 def _bar_qn_len(ts_num: int, ts_den: int) -> float:
-    return max(1.0, float(ts_num) * (4.0 / max(1.0, float(ts_den))))
+    return max(0.25, float(ts_num) * (4.0 / max(1.0, float(ts_den))))
 
 
 def beat_position_to_bar_beat(beat_qn: float, tmap: TempoMap) -> tuple[int, float]:
-    """Convert quarter-note beat position to 1-based (bar_index, beat_in_bar)."""
-    mev = tmap.meter_events[0] if tmap.meter_events else MeterEvent(0.0, 4, 4)
-    bar_qn = _bar_qn_len(mev.numerator, mev.denominator)
+    """Convert quarter-note beat position to 1-based monotonic (bar_index, beat_in_bar) across meter events."""
+    if not tmap._m_q:
+        tmap._rebuild_index()
     q = max(0.0, float(beat_qn))
-    bar_idx = int(math.floor((q + 1e-6) / bar_qn)) + 1
-    beat_in_bar = (q - (bar_idx - 1) * bar_qn) * (mev.denominator / 4.0) + 1.0
+    idx = bisect.bisect_right(tmap._m_q, q + 1e-9) - 1
+    if idx < 0:
+        idx = 0
+    q_seg = tmap._m_q[idx]
+    bar_seg = tmap._m_bar[idx]
+    den_seg = tmap._m_den[idx]
+    bar_qn_seg = tmap._m_bar_qn[idx]
+    dq = max(0.0, q - q_seg)
+    bar_off = int(math.floor((dq + 1e-6) / bar_qn_seg))
+    bar_idx = bar_seg + bar_off
+    if idx + 1 < len(tmap._m_bar) and bar_idx >= tmap._m_bar[idx + 1]:
+        bar_idx = tmap._m_bar[idx + 1] - 1
+        bar_off = max(0, bar_idx - bar_seg)
+    rem_qn = max(0.0, dq - bar_off * bar_qn_seg)
+    beat_in_bar = rem_qn * (den_seg / 4.0) + 1.0
     return max(1, bar_idx), max(1.0, beat_in_bar)
 
 
 def bar_beat_to_beat_position(bar: int, beat: float, tmap: TempoMap) -> float:
-    mev = tmap.meter_events[0] if tmap.meter_events else MeterEvent(0.0, 4, 4)
-    bar_qn = _bar_qn_len(mev.numerator, mev.denominator)
-    return max(0.0, (max(1, int(bar)) - 1) * bar_qn + max(0.0, float(beat) - 1.0) * (4.0 / max(1, mev.denominator)))
+    """Convert 1-based (bar, beat_in_bar) to quarter-note beat position respecting meter changes."""
+    if not tmap._m_bar:
+        tmap._rebuild_index()
+    b = max(1, int(bar))
+    idx = bisect.bisect_right(tmap._m_bar, b) - 1
+    if idx < 0:
+        idx = 0
+    q_seg = tmap._m_q[idx]
+    bar_seg = tmap._m_bar[idx]
+    den_seg = tmap._m_den[idx]
+    bar_qn_seg = tmap._m_bar_qn[idx]
+    q = q_seg + (b - bar_seg) * bar_qn_seg + max(0.0, float(beat) - 1.0) * (4.0 / max(1, den_seg))
+    if idx + 1 < len(tmap._m_q) and q > tmap._m_q[idx + 1]:
+        q = tmap._m_q[idx + 1]
+    return max(0.0, q)
 
 
 def get_bar_time_spans(tmap: TempoMap, max_bars: Optional[int] = None) -> list[tuple[float, float]]:
     """
     Generate bar-level (start_sec, end_sec) spans in absolute time from TempoMap.
-    Handles leading downbeat offsets (pre-roll bar 0 if first_downbeat_sec > 0.25 * bar_sec).
+    Respects variable tempo events, leading downbeat offsets, and multi-meter changes.
     """
-    mev = tmap.meter_events[0] if tmap.meter_events else MeterEvent(0.0, 4, 4)
-    bar_qn = _bar_qn_len(mev.numerator, mev.denominator)
     dur = max(0.1, float(tmap.duration_sec))
     q_end = time_to_beat_position(dur, tmap)
-    n_bars = max(1, int(math.ceil(q_end / bar_qn)))
-    if max_bars is not None:
-        n_bars = min(n_bars, max_bars)
+    if q_end <= 1e-6:
+        return [(0.0, max(0.05, dur))]
 
     spans: list[tuple[float, float]] = []
-    for b in range(n_bars):
-        ts = beat_position_to_time(b * bar_qn, tmap)
-        te = beat_position_to_time((b + 1) * bar_qn, tmap)
-        if ts >= dur - 0.02:
+    b = 1
+    safety_limit = max_bars if max_bars is not None else 20000
+    while len(spans) < safety_limit:
+        q_s = bar_beat_to_beat_position(b, 1.0, tmap)
+        if q_s >= q_end - 1e-6 and spans:
+            break
+        q_e = bar_beat_to_beat_position(b + 1, 1.0, tmap)
+        if q_e <= q_s + 1e-6:
+            break
+        ts = beat_position_to_time(q_s, tmap)
+        te = beat_position_to_time(q_e, tmap)
+        if ts >= dur - 0.02 and spans:
             break
         spans.append((max(0.0, ts), min(dur + 0.05, max(ts + 0.05, te))))
-    return spans
+        b += 1
+    return spans or [(0.0, max(0.05, dur))]
+
+
+def get_canonical_beat_anchors(tmap: TempoMap) -> list[BeatAnchor]:
+    """
+    Return strictly ordered BeatAnchors within [0.0, tmap.duration_sec].
+    When TempoMap has fewer than 2 anchors (e.g. constant-tempo fallback), synthesize
+    quarter-note anchors via beat_position_to_time and multi-meter downbeat flags.
+    """
+    dur = float(tmap.duration_sec)
+    if dur < 2.0:
+        raise ValueError(f"TempoMap duration too short ({dur:.2f}s < 2.0s)")
+
+    if tmap.beat_anchors:
+        anchors = [
+            a for a in tmap.beat_anchors if 0.0 <= float(a.time_sec) <= dur + 1e-6
+        ]
+        anchors.sort(key=lambda a: float(a.time_sec))
+        deduped: list[BeatAnchor] = []
+        for a in anchors:
+            if not deduped or (float(a.time_sec) - float(deduped[-1].time_sec)) > 1e-3:
+                deduped.append(a)
+        if len(deduped) >= 2:
+            return deduped
+
+    anchors = []
+    q = 0.0
+    max_beats = 10000
+    while len(anchors) < max_beats:
+        t_sec = float(beat_position_to_time(q, tmap))
+        if t_sec > dur + 1e-6:
+            break
+        if t_sec >= 0.0:
+            _, beat_in_bar = beat_position_to_bar_beat(q, tmap)
+            anchors.append(
+                BeatAnchor(
+                    time_sec=t_sec,
+                    beat_position_qn=q,
+                    is_downbeat=abs(beat_in_bar - 1.0) < 1e-3,
+                    onset_strength=0.0,
+                    confidence=float(tmap.global_confidence),
+                    source_role="tempo_map_grid",
+                )
+            )
+        q += 1.0
+
+    if len(anchors) < 2:
+        raise ValueError(f"TempoMap produced fewer than 2 beats ({len(anchors)})")
+    return anchors
 
 
 # ---------------------------------------------------------------------------

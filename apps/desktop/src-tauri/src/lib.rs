@@ -261,6 +261,11 @@ async fn detect_structure(app: AppHandle, payload: Value) -> Result<Value, Strin
 }
 
 #[tauri::command]
+async fn resolve_section_edits(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "resolve-section-edits", Some(payload)).await
+}
+
+#[tauri::command]
 async fn analyze_gainstage(app: AppHandle, payload: Value) -> Result<Value, String> {
     run_engine_command(app, "analyze-gainstage", Some(payload)).await
 }
@@ -867,6 +872,7 @@ pub fn run() {
             detect_bpm,
             analyze_audio,
             detect_structure,
+            resolve_section_edits,
             analyze_gainstage,
             run_gainstage,
             run_organize,

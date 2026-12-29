@@ -24,11 +24,13 @@ from typing import Any, Optional
 from engine.core.classifier import classify_track
 from engine.dsp.beat_grid import (
     TempoMap,
+    bar_beat_to_beat_position,
     beat_position_to_bar_beat,
     beat_position_to_time,
     build_constant_tempo_map,
     estimate_background_tempo_map,
     get_bar_time_spans,
+    tempo_map_hash,
     time_to_beat_position,
 )
 from engine.dsp.timeline import (
@@ -97,6 +99,19 @@ class StructureConfig:
     snap_tolerance_ms: float = 550.0
     cont_window_sec: float = 1.0
     cont_hop_sec: float = 0.25
+    # Controlled Hybrid ML integration (default "off" until Section 11 gates pass)
+    ml_mode: str = "off"  # "off" | "shadow" | "hybrid"
+    ml_model_dir: Optional[str] = None
+    allow_research_models: bool = False
+    ml_require_calibration: bool = False
+    ml_timeout_sec: float = 30.0
+    ml_fusion_profile_override: Optional[str] = None  # "single_mix" | "multistem" | "conservative"
+    ml_pairwise_blend_weight: float = 0.20
+    ml_semantic_lambda: float = 0.0  # Diagnostic only; keep 0.0 unless per-class gain proven
+    ml_use_pairwise_adjacent: bool = True
+    ml_dp_penalty_override: Optional[float] = None
+    ml_nov_bonus_override: Optional[float] = None
+    ml_precomputed_outcome: Any = None
 
 
 @dataclass
@@ -124,10 +139,26 @@ class SongSection:
     end_beat_qn: float = 0.0
     offset_from_nearest_beat_ms: float = 0.0
     tempo_map_confidence: float = 1.0
+    # Separated Section 9.2 confidence & ML diagnostic fields
+    boundary_score: Optional[float] = None
+    boundary_probability: Optional[float] = None
+    label_score: Optional[float] = None
+    label_source: str = "a0_dsp"
+    ml_boundary_score: Optional[float] = None
+    ml_boundary_probability: Optional[float] = None
+    ml_pair_relation: Optional[str] = None
+    ml_pair_probs: Optional[dict[str, float]] = None
+    ml_pair_disagreement: bool = False
+    ml_suggested_label: Optional[str] = None
+    ml_suggested_score: Optional[float] = None
+    chunk_seam_nearby: bool = False
+    phrase_prior_note: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         r_start = self.start_sec if self.raw_start_sec is None else self.raw_start_sec
         r_end = self.end_sec if self.raw_end_sec is None else self.raw_end_sec
+        b_score = self.boundary_confidence if self.boundary_score is None else self.boundary_score
+        l_score = self.label_confidence if self.label_score is None else self.label_score
         return {
             "label": self.label,
             "start_bar": int(self.start_bar),
@@ -139,6 +170,10 @@ class SongSection:
             "stem_density": round(float(self.stem_density), 4),
             "boundary_confidence": round(float(self.boundary_confidence), 4),
             "label_confidence": round(float(self.label_confidence), 4),
+            "boundary_score": round(float(b_score), 4),
+            "boundary_probability": None if self.boundary_probability is None else round(float(self.boundary_probability), 4),
+            "label_score": round(float(l_score), 4),
+            "label_source": str(self.label_source or "a0_dsp"),
             "evidence": {k: round(float(v), 4) for k, v in (self.evidence or {}).items()},
             "warnings": list(self.warnings or []),
             "cluster_id": int(self.cluster_id),
@@ -152,6 +187,15 @@ class SongSection:
             "end_beat_qn": round(float(self.end_beat_qn), 4),
             "offset_from_nearest_beat_ms": round(float(self.offset_from_nearest_beat_ms), 2),
             "tempo_map_confidence": round(float(self.tempo_map_confidence), 4),
+            "ml_boundary_score": None if self.ml_boundary_score is None else round(float(self.ml_boundary_score), 4),
+            "ml_boundary_probability": None if self.ml_boundary_probability is None else round(float(self.ml_boundary_probability), 4),
+            "ml_pair_relation": self.ml_pair_relation,
+            "ml_pair_probs": None if self.ml_pair_probs is None else {k: round(float(v), 4) for k, v in self.ml_pair_probs.items()},
+            "ml_pair_disagreement": bool(self.ml_pair_disagreement),
+            "ml_suggested_label": self.ml_suggested_label,
+            "ml_suggested_score": None if self.ml_suggested_score is None else round(float(self.ml_suggested_score), 4),
+            "chunk_seam_nearby": bool(self.chunk_seam_nearby),
+            "phrase_prior_note": self.phrase_prior_note,
         }
 
 
@@ -168,6 +212,19 @@ class StructureAnalysisResult:
     boundary_scores: list[float] = field(default_factory=list)
     cluster_assignments: list[int] = field(default_factory=list)
     tempo_map_summary: dict[str, Any] = field(default_factory=dict)
+    # Section 12.4 optional IPC additions (backward-compatible)
+    analysis_engine: str = "dsp"
+    ml_requested: bool = False
+    ml_status: str = "disabled"  # "disabled" | "used" | "fallback" | "shadow"
+    ml_model_version: Optional[str] = None
+    ml_model_sha256: Optional[str] = None
+    ml_license_tier: Optional[str] = None
+    fusion_profile: Optional[str] = None
+    calibration_version: Optional[str] = None
+    fallback_reason: Optional[str] = None
+    tempo_map_hash: str = ""
+    tempo_map: Optional[TempoMap] = None
+    ml_diagnostics: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,6 +239,18 @@ class StructureAnalysisResult:
             "boundary_scores": [round(float(x), 4) for x in self.boundary_scores],
             "cluster_assignments": list(self.cluster_assignments),
             "tempo_map_summary": dict(self.tempo_map_summary),
+            "analysis_engine": self.analysis_engine,
+            "ml_requested": bool(self.ml_requested),
+            "ml_status": self.ml_status,
+            "ml_model_version": self.ml_model_version,
+            "ml_model_sha256": self.ml_model_sha256,
+            "ml_license_tier": self.ml_license_tier,
+            "fusion_profile": self.fusion_profile,
+            "calibration_version": self.calibration_version,
+            "fallback_reason": self.fallback_reason,
+            "tempo_map_hash": self.tempo_map_hash,
+            "tempo_map": self.tempo_map.to_compact_dict() if self.tempo_map is not None else None,
+            "ml_diagnostics": dict(self.ml_diagnostics),
         }
 
 
@@ -401,6 +470,134 @@ def _zscore_series(vals: list[float], s0: int, s1: int, clamp: float = 2.5) -> l
     if sd < 1e-4:
         return [0.0] * len(vals)
     return [max(-clamp, min(clamp, (x - mu) / sd)) for x in vals]
+
+
+def _robust_zscore(vals: list[float], s0: int, s1: int, lo: float = -2.5, hi: float = 3.5) -> list[float]:
+    """Track-wise median/IQR robust standardization with outlier clipping (Section 4.1)."""
+    sub = sorted(vals[s0:s1])
+    if len(sub) < 4:
+        return [0.0] * len(vals)
+    n = len(sub)
+    med = sub[n // 2] if n % 2 == 1 else 0.5 * (sub[n // 2 - 1] + sub[n // 2])
+    q25 = sub[int(0.25 * (n - 1))]
+    q75 = sub[int(0.75 * (n - 1))]
+    iqr_sd = (q75 - q25) / 1.349
+    if iqr_sd < 1e-3:
+        # Fallback to sample std if median/IQR is flat (e.g. sparse binary/peaky curves)
+        mu = sum(sub) / float(n)
+        sd = math.sqrt(sum((x - mu) ** 2 for x in sub) / float(n))
+        if sd < 1e-4:
+            return [0.0] * len(vals)
+        return [max(lo, min(hi, (x - mu) / sd)) for x in vals]
+    return [max(lo, min(hi, (x - med) / iqr_sd)) for x in vals]
+
+
+def _local_bar_dur_sec(b_idx: int, bar_spans: list[tuple[float, float]], fallback_bar_sec: float) -> float:
+    if bar_spans:
+        i = max(0, min(len(bar_spans) - 1, b_idx))
+        d = float(bar_spans[i][1] - bar_spans[i][0])
+        if d > 0.05:
+            return d
+    return max(0.05, float(fallback_bar_sec))
+
+
+def _tmap_bar_start_t(b_idx: int, bar_spans: list[tuple[float, float]], tmap: Optional[TempoMap], fallback_bar_sec: float) -> float:
+    if 0 <= b_idx < len(bar_spans):
+        return float(bar_spans[b_idx][0])
+    if tmap is not None:
+        return float(beat_position_to_time(bar_beat_to_beat_position(max(1, b_idx + 1), 1.0, tmap), tmap))
+    if bar_spans:
+        return float(bar_spans[-1][1]) + max(0, b_idx - len(bar_spans)) * fallback_bar_sec
+    return float(b_idx) * fallback_bar_sec
+
+
+def _tmap_bar_end_t(b_idx: int, bar_spans: list[tuple[float, float]], tmap: Optional[TempoMap], fallback_bar_sec: float) -> float:
+    if 0 < b_idx <= len(bar_spans):
+        return float(bar_spans[b_idx - 1][1])
+    return _tmap_bar_start_t(b_idx, bar_spans, tmap, fallback_bar_sec)
+
+
+_DEFAULT_FUSION_PROFILES: dict[str, dict[str, float]] = {
+    "single_mix": {
+        "w_ml": 0.30, "w_pair": 0.15, "w_cont": 0.20, "w_bar": 0.10,
+        "w_role": 0.00, "w_chroma": 0.10, "w_phrase": 0.15,
+    },
+    "multistem": {
+        "w_ml": 0.15, "w_pair": 0.10, "w_cont": 0.10, "w_bar": 0.10,
+        "w_role": 0.35, "w_chroma": 0.00, "w_phrase": 0.20,
+    },
+    "conservative": {
+        "w_ml": 0.20, "w_pair": 0.10, "w_cont": 0.15, "w_bar": 0.15,
+        "w_role": 0.10, "w_chroma": 0.10, "w_phrase": 0.20,
+    },
+}
+
+
+def _select_fusion_profile(feat: dict[str, Any], cfg: StructureConfig, thresholds: Optional[dict[str, Any]] = None) -> tuple[str, dict[str, float]]:
+    tmap: Optional[TempoMap] = feat.get("tempo_map")
+    is_single_mix = bool(feat.get("is_single_mix", True))
+    present_roles = feat.get("present_roles") or []
+    if cfg.ml_fusion_profile_override in _DEFAULT_FUSION_PROFILES:
+        prof_name = cfg.ml_fusion_profile_override
+    elif tmap is not None and tmap.global_confidence < 0.45:
+        prof_name = "conservative"
+    elif is_single_mix:
+        prof_name = "single_mix"
+    elif len(present_roles) >= 2:
+        prof_name = "multistem"
+    else:
+        prof_name = "conservative"
+
+    weights = dict(_DEFAULT_FUSION_PROFILES[prof_name])
+    if isinstance(thresholds, dict):
+        prof_ov = ((thresholds.get("fusion_profiles") or {}).get(prof_name) or {}).get("weights")
+        if isinstance(prof_ov, dict):
+            for k in weights:
+                if k in prof_ov:
+                    weights[k] = float(prof_ov[k])
+    if not cfg.ml_use_pairwise_adjacent:
+        weights["w_pair"] = 0.0
+    # Re-normalize non-zero weights if pairwise was ablated off
+    w_sum = sum(max(0.0, v) for v in weights.values())
+    if w_sum > 1e-6:
+        weights = {k: max(0.0, v) / w_sum for k, v in weights.items()}
+    return prof_name, weights
+
+
+def _musical_time_nms_qn(
+    candidates: list[tuple[float, float, int]],
+    min_gap_qn: float = 4.0,
+    short_exception_score: float = 2.0,
+) -> list[tuple[float, float, int]]:
+    """
+    Tempo-invariant Non-Maximum Suppression in quarter-note beats (Section 4.4).
+    Input elements: (beat_qn, score, payload_index).
+    """
+    if not candidates:
+        return []
+    ordered = sorted(candidates, key=lambda x: x[1], reverse=True)
+    kept: list[tuple[float, float, int]] = []
+    for q_pos, score, idx in ordered:
+        gap_req = min(min_gap_qn, 2.0) if score >= short_exception_score else min_gap_qn
+        if all(abs(q_pos - kq) >= gap_req for kq, _, _ in kept):
+            kept.append((q_pos, score, idx))
+    kept.sort(key=lambda x: x[0])
+    return kept
+
+
+def _bar_range_to_beat_range(s_bar: int, e_bar: int, bar_spans: list[tuple[float, float]], tmap: Optional[TempoMap], beat_times: Any) -> tuple[int, int]:
+    """Map bar index range [s_bar, e_bar) to beat anchor index range [i0, i1)."""
+    import bisect as _bisect
+
+    t0 = _tmap_bar_start_t(s_bar, bar_spans, tmap, 2.0)
+    t1 = _tmap_bar_end_t(e_bar, bar_spans, tmap, 2.0)
+    n_b = len(beat_times)
+    if n_b == 0:
+        return 0, 0
+    bt_list = beat_times if isinstance(beat_times, list) else beat_times.tolist()
+    i0 = max(0, min(n_b - 1, _bisect.bisect_left(bt_list, t0 - 0.05)))
+    i1 = max(i0 + 1, min(n_b, _bisect.bisect_right(bt_list, t1 + 0.05)))
+    return i0, i1
 
 
 # ---------------------------------------------------------------------------
@@ -822,15 +1019,16 @@ def extract_bar_features(
         "bar_spans": bar_spans,
         "cont_times_sec": cont_times_sec,
         "cont_novelty": cont_novelty,
+        "normalized_items": normalized_items,
     }
 
 
 # ---------------------------------------------------------------------------
-# Stage 2: SSM, Novelty, Adaptive Phrase DP, Homogeneous Merge
+# Stage 2: SSM, Novelty, Hybrid Fusion, Adaptive Phrase DP, Homogeneous Merge
 # ---------------------------------------------------------------------------
 
 
-def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, Any]:
+def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig, ml_out: Any = None) -> dict[str, Any]:
     n_bars = feat["n_bars"]
     song_start_bar = feat["song_start_bar"]
     eff_scale = feat["eff_scale"]
@@ -931,11 +1129,21 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
     w_spec = max(2, 4 // eff_scale)
     raw_nov = [0.0] * (n_bars + 1)
     edge_drops = [0.0] * (n_bars + 1)
+    stream_bar_cb = [0.0] * (n_bars + 1)
+    stream_cont = [0.0] * (n_bars + 1)
+    stream_role = [0.0] * (n_bars + 1)
+    stream_chroma = [0.0] * (n_bars + 1)
+    stream_phrase = [0.0] * (n_bars + 1)
+    tmap_ref: Optional[TempoMap] = feat.get("tempo_map")
+    b_spans = feat.get("bar_spans") or []
+    ct = feat.get("cont_times_sec") or []
+    cn = feat.get("cont_novelty") or []
 
     for b in range(song_start_bar + 1, n_bars):
         cb_s = _cb_novelty(b, w_ch_short)
         cb_l = _cb_novelty(b, w_ch_long)
         cb = 0.55 * cb_s + 0.45 * cb_l
+        stream_bar_cb[b] = cb
 
         l0 = max(song_start_bar, b - w_role_win)
         r1 = min(n_bars, b + w_role_win)
@@ -951,6 +1159,7 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
                 r_r = 0.5 * max(r_acts) + 0.5 * (sum(r_acts) / len(r_acts))
                 role_chg_sum += abs(r_r - l_r) * _ROLE_WEIGHTS[r]
             stem_chg = role_chg_sum / feat["role_denom"]
+        stream_role[b] = stem_chg
 
         ls0 = max(song_start_bar, b - w_spec)
         rs1 = min(n_bars, b + w_spec)
@@ -970,27 +1179,175 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
         lc = [sum(bar_chroma[k][pc] for k in range(ls0, b)) / float(b - ls0) for pc in range(12)]
         rc = [sum(bar_chroma[k][pc] for k in range(b, rs1)) / float(rs1 - b) for pc in range(12)]
         c_jump = max(0.0, 1.0 - _cosine_sim(lc, rc))
+        stream_chroma[b] = c_jump
 
         if is_single_mix:
             nov_val = 1.9 * cb + 1.5 * spec_chg + 0.65 * edge_dist + 0.35 * db_impact + 0.55 * c_jump
         else:
             nov_val = 1.6 * cb + 1.45 * stem_chg + 0.85 * spec_chg + 0.45 * edge_dist + 0.25 * db_impact + 0.45 * c_jump
 
-        # Pass A continuous-time novelty reinforcement around bar boundary
-        ct = feat.get("cont_times_sec") or []
-        cn = feat.get("cont_novelty") or []
-        b_spans = feat.get("bar_spans") or []
+        # Pass A continuous-time novelty reinforcement around bar boundary (local bar duration!)
+        c_pk = 0.0
         if ct and cn and b < len(b_spans):
             t_b = b_spans[b][0]
-            half_w = max(0.35, 0.40 * feat["bar_sec"])
+            half_w = max(0.35, 0.40 * _local_bar_dur_sec(b, b_spans, feat["bar_sec"]))
             c_pk = max((cn[k] for k, t in enumerate(ct) if abs(t - t_b) <= half_w), default=0.0)
             nov_val += 0.35 * c_pk
+        stream_cont[b] = c_pk
+
+        # Soft phrase prior (distance to multiples of estimated phrase length)
+        rel_eff = (b - song_start_bar) * eff_scale
+        ph_mod = rel_eff % max(2, est_phrase)
+        ph_dist = min(ph_mod, max(2, est_phrase) - ph_mod)
+        stream_phrase[b] = max(0.0, 1.0 - (ph_dist / max(1.0, est_phrase * 0.5)))
 
         raw_nov[b] = nov_val
 
     max_nov = max(raw_nov) if raw_nov else 1.0
     nov_scale = max(max_nov, 1.35)
     novelty = [min(1.0, v / nov_scale) for v in raw_nov]
+
+    # Optional Hybrid A0 + A3 7-stream evidence fusion (Section 4)
+    fusion_active = bool(cfg.ml_mode == "hybrid" and ml_out is not None and getattr(ml_out, "used", False))
+    fusion_profile_name: Optional[str] = None
+    fused_score_bar = [0.0] * (n_bars + 1)
+    ml_bar_logit: list[Optional[float]] = [None] * (n_bars + 1)
+    ml_bar_prob: list[Optional[float]] = [None] * (n_bars + 1)
+    ml_bar_pair_info: list[Optional[dict[str, Any]]] = [None] * (n_bars + 1)
+    ml_bar_peak_time: list[Optional[float]] = [None] * (n_bars + 1)
+    ml_bar_seam_flag: list[bool] = [False] * (n_bars + 1)
+    z_cont_s: list[float] = [0.0] * (n_bars + 1)
+    z_role_s: list[float] = [0.0] * (n_bars + 1)
+    z_chroma_s: list[float] = [0.0] * (n_bars + 1)
+    z_ml_s: list[float] = [0.0] * (n_bars + 1)
+    z_pair_s: list[float] = [0.0] * (n_bars + 1)
+    dp_score = novelty
+    thresholds_cfg = getattr(ml_out, "thresholds", None) if ml_out is not None else None
+    nov_bonus = 1.65
+    seg_penalty = 0.85 if eff_bars_total > 24 else 0.45
+
+    if fusion_active:
+        fusion_profile_name, f_weights = _select_fusion_profile(feat, cfg, thresholds=thresholds_cfg)
+        prof_cfg = ((thresholds_cfg or {}).get("fusion_profiles") or {}).get(fusion_profile_name) or {}
+
+        # Extract ML beat-midpoint raw scores & adjacent pairwise boundary evidence
+        b_logits_arr = ml_out.boundary_logits
+        b_probs_arr = ml_out.boundary_probs
+        b_times_arr = ml_out.boundary_times_sec
+        b_qns_arr = ml_out.boundary_qns
+        adj_pair_arr = ml_out.adj_pair_probs
+        same_seg_id = int(ml_out.same_segment_id)
+        same_sec_id = int(ml_out.same_section_id)
+        diff_sec_id = int(ml_out.diff_section_id)
+
+        ml_scores_raw = [
+            float(b_probs_arr[i]) if b_probs_arr is not None else float(b_logits_arr[i])
+            for i in range(len(b_logits_arr))
+        ]
+        # Union candidate peak extraction with musical-time NMS in QN (Section 4.4)
+        ml_peak_cands: list[tuple[float, float, int]] = []
+        for i in range(len(ml_scores_raw)):
+            is_loc = (
+                (i == 0 and len(ml_scores_raw) > 1 and ml_scores_raw[i] >= ml_scores_raw[i + 1])
+                or (i == len(ml_scores_raw) - 1 and len(ml_scores_raw) > 1 and ml_scores_raw[i] > ml_scores_raw[i - 1])
+                or (0 < i < len(ml_scores_raw) - 1 and ml_scores_raw[i] >= ml_scores_raw[i - 1] and ml_scores_raw[i] >= ml_scores_raw[i + 1])
+            )
+            if is_loc:
+                ml_peak_cands.append((float(b_qns_arr[i]), ml_scores_raw[i], i))
+        nms_gap_qn = float(prof_cfg.get("min_nms_qn", 4.0))
+        ml_nms_peaks = _musical_time_nms_qn(ml_peak_cands, min_gap_qn=nms_gap_qn)
+        ml_nms_idx_set = {idx for _, _, idx in ml_nms_peaks}
+
+        stream_ml_b = [0.0] * (n_bars + 1)
+        stream_ml_pair = [0.0] * (n_bars + 1)
+        for b in range(song_start_bar + 1, n_bars):
+            t_b = _tmap_bar_start_t(b, b_spans, tmap_ref, feat["bar_sec"])
+            half_w = max(0.30, 0.50 * _local_bar_dur_sec(b, b_spans, feat["bar_sec"]))
+            # Consider all ML beat-midpoints inside [t_b - half_w, t_b + half_w], prioritizing NMS peaks
+            best_i = -1
+            best_sc = -1e9
+            best_nms_i = -1
+            best_nms_sc = -1e9
+            for i in range(len(b_times_arr)):
+                ti = float(b_times_arr[i])
+                if abs(ti - t_b) <= half_w:
+                    sc_i = ml_scores_raw[i]
+                    if sc_i > best_sc:
+                        best_sc = sc_i
+                        best_i = i
+                    if i in ml_nms_idx_set and sc_i > best_nms_sc:
+                        best_nms_sc = sc_i
+                        best_nms_i = i
+            chosen_i = best_nms_i if best_nms_i >= 0 else best_i
+            if chosen_i >= 0:
+                stream_ml_b[b] = ml_scores_raw[chosen_i]
+                p_adj = adj_pair_arr[chosen_i]
+                p_seg = float(p_adj[same_seg_id])
+                p_sec = float(p_adj[same_sec_id])
+                p_dif = float(p_adj[diff_sec_id])
+                stream_ml_pair[b] = max(0.0, min(1.0, 1.0 - p_seg))
+                ml_bar_logit[b] = float(b_logits_arr[chosen_i])
+                ml_bar_prob[b] = float(b_probs_arr[chosen_i]) if b_probs_arr is not None else None
+                ml_bar_peak_time[b] = float(b_times_arr[chosen_i])
+                ml_bar_seam_flag[b] = any(abs(chosen_i - sb) <= 4 for sb in (ml_out.seam_beats or []))
+                dom_rel = (
+                    "same-segment" if (p_seg >= p_sec and p_seg >= p_dif)
+                    else ("same-section" if p_sec >= p_dif else "different-section")
+                )
+                ml_bar_pair_info[b] = {
+                    "relation": dom_rel,
+                    "probs": {
+                        "same_segment": p_seg,
+                        "same_section": p_sec,
+                        "different_section": p_dif,
+                    },
+                    "p_boundary": max(0.0, min(1.0, 1.0 - p_seg)),
+                }
+
+        s0_z, s1_z = song_start_bar + 1, n_bars
+        z_ml_s = _robust_zscore(stream_ml_b, s0_z, s1_z)
+        z_pair_s = _robust_zscore(stream_ml_pair, s0_z, s1_z)
+        z_cont_s = _robust_zscore(stream_cont, s0_z, s1_z)
+        z_bar_s = _robust_zscore(stream_bar_cb, s0_z, s1_z)
+        z_role_s = _robust_zscore(stream_role, s0_z, s1_z)
+        z_chroma_s = _robust_zscore(stream_chroma, s0_z, s1_z)
+        z_phrase_s = _robust_zscore(stream_phrase, s0_z, s1_z)
+
+        fused_norm = [0.0] * (n_bars + 1)
+        for b in range(s0_z, s1_z):
+            sb_val = (
+                f_weights["w_ml"] * z_ml_s[b]
+                + f_weights["w_pair"] * z_pair_s[b]
+                + f_weights["w_cont"] * z_cont_s[b]
+                + f_weights["w_bar"] * z_bar_s[b]
+                + f_weights["w_role"] * z_role_s[b]
+                + f_weights["w_chroma"] * z_chroma_s[b]
+                + f_weights["w_phrase"] * z_phrase_s[b]
+            )
+            fused_score_bar[b] = sb_val
+            # Map standardized fused score smoothly to [0, 1] for DP bonus;
+            # uncorroborated single-stream spike cannot exceed ~0.55 on its own!
+            raw_dp_s = 1.0 / (1.0 + math.exp(-max(-8.0, min(8.0, sb_val * 1.15 - 0.35))))
+            # Preserve strong DSP peak even if ML is quiet (Section 15.2)
+            dsp_floor = 0.72 * novelty[b] if novelty[b] >= 0.70 else 0.0
+            fused_norm[b] = max(dsp_floor, min(1.0, raw_dp_s))
+
+        # Keep A0 fallback segmentation when fused candidate scores are uniformly flat
+        if max(fused_norm[s0_z:s1_z], default=0.0) >= 0.25:
+            dp_score = fused_norm
+        else:
+            feat["warnings"].append("Fused ML+DSP boundary scores low; using A0 novelty for DP.")
+            dp_score = novelty
+
+        # Apply validation-derived DP operating points if available
+        if cfg.ml_dp_penalty_override is not None:
+            seg_penalty = float(cfg.ml_dp_penalty_override)
+        elif "dp_penalty" in prof_cfg:
+            seg_penalty = float(prof_cfg["dp_penalty"])
+        if cfg.ml_nov_bonus_override is not None:
+            nov_bonus = float(cfg.ml_nov_bonus_override)
+        elif "dp_nov_bonus" in prof_cfg:
+            nov_bonus = float(prof_cfg["dp_nov_bonus"])
 
     # Prefix sums of bar_vecs for O(1) within-segment homogeneity cost
     dim = len(bar_vecs[0])
@@ -1014,7 +1371,7 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
     def _length_prior(len_eff: int, b_start: int, b_end: int) -> float:
         # Short-section exception: crisp 2-bar intros/transitions/codas with strong novelty
         if len_eff <= 2:
-            b_ev = max(novelty[b_end] if b_end < n_bars else 0.0, novelty[b_start] if b_start > song_start_bar else 0.0)
+            b_ev = max(dp_score[b_end] if b_end < n_bars else 0.0, dp_score[b_start] if b_start > song_start_bar else 0.0)
             if (b_start == song_start_bar or b_end == n_bars) and b_ev >= cfg.short_section_novelty_threshold:
                 return 0.15
             return 0.45 if b_ev >= cfg.short_section_novelty_threshold else 1.55
@@ -1040,9 +1397,6 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
     back = [-1] * (n_bars + 1)
     dp[song_start_bar] = 0.0
 
-    nov_bonus = 1.65
-    seg_penalty = 0.85 if eff_bars_total > 24 else 0.45
-
     for j in range(song_start_bar + min_daw, n_bars + 1):
         i_min = max(song_start_bar, j - max_daw)
         i_max = j - min_daw
@@ -1050,7 +1404,7 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
             if dp[i] >= inf * 0.5:
                 continue
             len_eff = (j - i) * eff_scale
-            b_bonus = (novelty[i] if i > song_start_bar else 0.0) + (novelty[j] if j < n_bars else 0.0)
+            b_bonus = (dp_score[i] if i > song_start_bar else 0.0) + (dp_score[j] if j < n_bars else 0.0)
             cost = (
                 dp[i]
                 + _seg_homogeneity_cost(i, j)
@@ -1100,13 +1454,25 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
 
     def _boundary_conf_at(b: int) -> float:
         if b <= song_start_bar or b >= n_bars:
-            return 0.85
+            return 0.85 if not fusion_active else 0.70
         nov = novelty[b]
         ed = edge_drops[b]
         left_n = novelty[b - 1] if b - 1 > song_start_bar else nov * 0.5
         right_n = novelty[b + 1] if b + 1 < n_bars else nov * 0.5
         prom = max(0.0, nov - 0.5 * (left_n + right_n))
-        return max(0.15, min(0.99, 0.55 * nov + 0.25 * ed + 0.20 * min(1.0, prom * 2.5)))
+        a0_conf = max(0.15, min(0.99, 0.55 * nov + 0.25 * ed + 0.20 * min(1.0, prom * 2.5)))
+        if not fusion_active:
+            return a0_conf
+        # Separate calibrated probability from evidence-agreement confidence (Section 9.2)
+        p_cal = ml_bar_prob[b]
+        if p_cal is None:
+            # Uncalibrated ML cannot elevate confidence to High (>0.65)
+            return max(0.15, min(0.65, a0_conf * 0.85))
+        agree = max(0.0, 1.0 - min(1.0, abs(nov - p_cal)))
+        tier_conf = 0.45 * p_cal + 0.35 * a0_conf + 0.20 * agree
+        if fusion_profile_name == "conservative":
+            tier_conf -= 0.10
+        return max(0.15, min(0.95, tier_conf))
 
     def _subbar_offset_at(b: int) -> float:
         if b <= song_start_bar or b >= n_bars:
@@ -1115,9 +1481,9 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
         mid_jump_prev = abs(bar_half2[b - 1] - bar_half1[b - 1])
         mid_jump_curr = abs(bar_half2[b] - bar_half1[b])
         if mid_jump_prev > max(4.0, int_jump * 1.45):
-            return -0.5 * bar_sec
+            return -0.5 * _local_bar_dur_sec(b - 1, b_spans, bar_sec)
         if mid_jump_curr > max(4.0, int_jump * 1.45):
-            return 0.5 * bar_sec
+            return 0.5 * _local_bar_dur_sec(b, b_spans, bar_sec)
         return 0.0
 
     def _build_seg_info(s_bar: int, e_bar: int) -> dict[str, Any]:
@@ -1187,7 +1553,23 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
             "pos_ratio": (s_bar - song_start_bar) / total_span,
             "end_ratio": (e_bar - song_start_bar) / total_span,
             "boundary_conf": _boundary_conf_at(s_bar),
+            "boundary_score": float(fused_score_bar[s_bar]) if fusion_active else float(_boundary_conf_at(s_bar)),
+            "boundary_probability": ml_bar_prob[s_bar] if fusion_active else None,
+            "ml_boundary_score": ml_bar_logit[s_bar] if fusion_active else None,
+            "ml_boundary_probability": ml_bar_prob[s_bar] if fusion_active else None,
+            "ml_pair_info": ml_bar_pair_info[s_bar] if fusion_active else None,
+            "ml_peak_time_sec": ml_bar_peak_time[s_bar] if fusion_active else None,
+            "chunk_seam_nearby": bool(ml_bar_seam_flag[s_bar]) if fusion_active else False,
             "novelty_at_start": novelty[s_bar] if s_bar > song_start_bar else 0.75,
+            "phrase_prior_note": (
+                f"Near {est_phrase}-bar phrase boundary"
+                if ((s_bar - song_start_bar) * eff_scale) % max(2, est_phrase) == 0
+                else (
+                    "Short-section novelty exception"
+                    if ln * eff_scale <= 2
+                    else f"Off {est_phrase}-bar phrase grid"
+                )
+            ),
             "boundary_offset_sec": _subbar_offset_at(s_bar),
             "label": "",
             "cluster_id": -1,
@@ -1195,6 +1577,12 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
         }
 
     def _should_merge_adjacent(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, float]:
+        # Hybrid merge veto: preserve boundary corroborated by ML fused score AND >=1 physical cue
+        if fusion_active:
+            b_idx = int(b["s"])
+            phys_ok = (z_cont_s[b_idx] >= 0.8 or z_chroma_s[b_idx] >= 0.8 or z_role_s[b_idx] >= 0.8)
+            if fused_score_bar[b_idx] >= 1.25 and phys_ok:
+                return False, 1e9
         d_rms = abs(a["rms_db"] - b["rms_db"])
         d_band = sum(abs(x - y) for x, y in zip(a["band_db"], b["band_db"])) / 6.0
         d_rel = sum(abs(x - y) for x, y in zip(a["rel_band_db"], b["rel_band_db"])) / 6.0
@@ -1233,8 +1621,12 @@ def detect_boundaries(feat: dict[str, Any], cfg: StructureConfig) -> dict[str, A
     return {
         "seg_infos": seg_infos,
         "novelty": novelty,
+        "dp_score": dp_score,
         "estimated_phrase_bars": est_phrase,
         "build_seg_info": _build_seg_info,
+        "fusion_active": fusion_active,
+        "fusion_profile": fusion_profile_name,
+        "fused_score_bar": fused_score_bar,
     }
 
 
@@ -1257,10 +1649,14 @@ def _seg_phys_sim(a: dict[str, Any], b: dict[str, Any]) -> float:
 def group_sections(
     seg_infos: list[dict[str, Any]],
     cfg: StructureConfig,
+    ml_out: Any = None,
+    tempo_map: Optional[TempoMap] = None,
+    bar_spans: Optional[list[tuple[float, float]]] = None,
 ) -> tuple[list[list[int]], list[int]]:
     """
     Order-independent average-linkage (UPGMA) hierarchical agglomerative clustering.
-    Returns (clusters, seg_cluster).
+    Optionally blends guarded A3 pairwise similarity when coverage >= 0.50 and physical
+    similarity >= 0.35 (Section 5.3).
     """
     n_segs = len(seg_infos)
     if n_segs == 0:
@@ -1270,15 +1666,42 @@ def group_sections(
         seg_infos[0]["repetition"] = 0.0
         return [[0]], [0]
 
+    use_ml_pw = (
+        cfg.ml_mode == "hybrid"
+        and cfg.ml_pairwise_blend_weight > 0.0
+        and ml_out is not None
+        and getattr(ml_out, "used", False)
+        and getattr(ml_out, "is_calibrated", False)
+        and getattr(ml_out, "pairwise_windows", None)
+    )
+    beat_ranges: list[tuple[int, int]] = []
+    if use_ml_pw:
+        bt_list = ml_out.beat_times_sec.tolist()
+        for si in seg_infos:
+            beat_ranges.append(_bar_range_to_beat_range(si["s"], si["e"], bar_spans or [], tempo_map, bt_list))
+    w_ml_g = max(0.0, min(0.50, float(cfg.ml_pairwise_blend_weight)))
+
     sim_mat = [[1.0] * n_segs for _ in range(n_segs)]
+    disagree_flags = [False] * n_segs
     for i in range(n_segs):
         for j in range(i + 1, n_segs):
             if abs(seg_infos[i]["rms_db"] - seg_infos[j]["rms_db"]) > 4.0:
                 s_val = -1.0
             else:
-                s_val = _seg_phys_sim(seg_infos[i], seg_infos[j])
+                s_a0 = _seg_phys_sim(seg_infos[i], seg_infos[j])
+                s_val = s_a0
+                if use_ml_pw and s_a0 >= 0.35:
+                    s_ml, cov, _p3 = ml_out.query_segment_pair_similarity(beat_ranges[i], beat_ranges[j])
+                    if s_ml is not None and cov >= 0.50:
+                        if abs(s_a0 - s_ml) >= 0.35:
+                            disagree_flags[i] = True
+                            disagree_flags[j] = True
+                        s_val = (1.0 - w_ml_g) * s_a0 + w_ml_g * s_ml
             sim_mat[i][j] = s_val
             sim_mat[j][i] = s_val
+    for i in range(n_segs):
+        if disagree_flags[i]:
+            seg_infos[i]["ml_pair_disagreement"] = True
 
     active_clusters: list[list[int]] = [[i] for i in range(n_segs)]
     while len(active_clusters) > 1:
@@ -1332,9 +1755,12 @@ def label_sections(
     seg_cluster: list[int],
     feat: dict[str, Any],
     cfg: StructureConfig,
+    ml_out: Any = None,
 ) -> list[SongSection]:
     n_segs = len(seg_infos)
     bar_sec = feat["bar_sec"]
+    b_spans = feat.get("bar_spans") or []
+    tmap: TempoMap = feat["tempo_map"]
     is_single_mix = feat["is_single_mix"]
     stem_roles = feat["stem_roles"]
     song_p95_db = feat["song_p95_db"]
@@ -1342,6 +1768,12 @@ def label_sections(
     has_drum_stem = any(r == "drum" for r in stem_roles)
     has_bass_stem = any(r == "bass" for r in stem_roles)
     any_vocal_active = has_vocal_stem and any(s["vocal_act"] >= 0.45 for s in seg_infos)
+
+    def _bar_start_t(b_idx: int) -> float:
+        return _tmap_bar_start_t(b_idx, b_spans, tmap, bar_sec)
+
+    def _bar_end_t(b_idx: int) -> float:
+        return _tmap_bar_end_t(b_idx, b_spans, tmap, bar_sec)
 
     if n_segs == 1:
         s0 = seg_infos[0]
@@ -1354,18 +1786,27 @@ def label_sections(
             lbl = "VERSE"
             l_conf = 0.40
             warns = []
+        ts0 = _bar_start_t(s0["s"])
+        te0 = max(ts0 + 0.05, _bar_end_t(s0["e"]))
+        q0 = time_to_beat_position(ts0, tmap)
+        q1 = time_to_beat_position(te0, tmap)
+        sb0, _ = beat_position_to_bar_beat(q0, tmap)
+        eb0, _ = beat_position_to_bar_beat(max(q0 + 0.5, q1), tmap)
         return [
             SongSection(
                 label=lbl,
-                start_bar=s0["s"] + 1,
-                end_bar=s0["e"] + 1,
-                start_sec=s0["s"] * bar_sec,
-                end_sec=s0["e"] * bar_sec,
+                start_bar=max(1, sb0) if (tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08) else (s0["s"] + 1),
+                end_bar=max(max(1, sb0) + 1, eb0) if (tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08) else (s0["e"] + 1),
+                start_sec=ts0,
+                end_sec=te0,
                 color_hex=section_color_for(lbl),
                 energy=s0["energy"],
                 stem_density=s0["density"],
                 boundary_confidence=0.80,
                 label_confidence=l_conf,
+                boundary_score=0.80,
+                label_score=l_conf,
+                label_source="a0_dsp",
                 evidence={
                     "novelty": 0.0,
                     "repetition": 0.0,
@@ -1377,6 +1818,13 @@ def label_sections(
                 cluster_id=0,
                 source="detected",
                 boundary_offset_sec=0.0,
+                raw_start_sec=ts0,
+                raw_end_sec=te0,
+                snap_mode="bar",
+                snap_delta_ms=0.0,
+                start_beat_qn=q0,
+                end_beat_qn=q1,
+                tempo_map_confidence=tmap.global_confidence,
             )
         ]
 
@@ -1698,33 +2146,26 @@ def label_sections(
         else:
             merged.append(dict(s))
 
-    b_spans = feat.get("bar_spans") or []
-    tmap: TempoMap = feat["tempo_map"]
     ct = feat.get("cont_times_sec") or []
     cn = feat.get("cont_novelty") or []
     snap_mode_req = (cfg.snap_mode or "auto").strip().lower()
     tol_sec = max(0.05, cfg.snap_tolerance_ms / 1000.0)
+    ml_bt_list = ml_out.beat_times_sec.tolist() if (ml_out is not None and getattr(ml_out, "used", False)) else None
 
-    def _bar_start_t(b_idx: int) -> float:
-        if b_idx < len(b_spans):
-            return float(b_spans[b_idx][0])
-        if b_spans:
-            return float(b_spans[-1][1]) + max(0, b_idx - len(b_spans)) * bar_sec
-        return float(b_idx) * bar_sec
-
-    def _bar_end_t(b_idx: int) -> float:
-        if b_idx > 0 and b_idx - 1 < len(b_spans):
-            return float(b_spans[b_idx - 1][1])
-        return _bar_start_t(b_idx)
-
-    # First compute nominal bar-boundary times, then refine internal boundaries with Pass A continuous novelty
+    # First compute nominal bar-boundary times, then refine internal boundaries with
+    # Pass A continuous novelty and (when hybrid) calibrated A3 beat-midpoint peak time
     raw_bounds: list[float] = [_bar_start_t(merged[0]["s"])]
     for k in range(1, len(merged)):
         t_nom = _bar_start_t(merged[k]["s"])
         t_raw = t_nom
-        if ct and cn and cfg.enable_adaptive_tempo_grid:
-            search_w = max(0.45, 0.50 * bar_sec)
-            cands = [(cn[ci], ct[ci]) for ci in range(len(ct)) if abs(ct[ci] - t_nom) <= search_w]
+        ml_pt = merged[k].get("ml_peak_time_sec")
+        ml_prob = merged[k].get("ml_boundary_probability")
+        local_w = max(0.45, 0.50 * _local_bar_dur_sec(merged[k]["s"], b_spans, bar_sec))
+        if ml_pt is not None and cfg.ml_mode == "hybrid" and abs(float(ml_pt) - t_nom) <= local_w:
+            if (ml_prob is not None and ml_prob >= 0.45) or tmap.source == "audio_estimate":
+                t_raw = float(ml_pt)
+        elif ct and cn and cfg.enable_adaptive_tempo_grid:
+            cands = [(cn[ci], ct[ci]) for ci in range(len(ct)) if abs(ct[ci] - t_nom) <= local_w]
             if cands:
                 best_nv, best_ct = max(cands, key=lambda x: x[0])
                 at_nom = max((cn[ci] for ci in range(len(ct)) if abs(ct[ci] - t_nom) <= 0.25), default=0.0)
@@ -1790,8 +2231,26 @@ def label_sections(
         q_e = beat_qns[k + 1] if k + 1 < len(merged) else end_q_final
         sb_map, _ = beat_position_to_bar_beat(q_s, tmap)
         eb_map, _ = beat_position_to_bar_beat(max(q_s + 0.5, q_e), tmap)
-        sb = max(1, sb_map) if tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08 else (int(s["s"]) + 1)
-        eb = max(sb + 1, eb_map) if tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08 else max(sb + 1, int(s["e"]) + 1)
+        use_tmap_bars = tmap.is_variable_tempo or tmap.downbeat_offset_sec >= 0.08 or len(tmap.meter_events or []) > 1
+        sb = max(1, sb_map) if use_tmap_bars else (int(s["s"]) + 1)
+        eb = max(sb + 1, eb_map) if use_tmap_bars else max(sb + 1, int(s["e"]) + 1)
+
+        # Diagnostic-only A3 node head suggestion (never overrides A0 label when lambda=0.0)
+        ml_sug_lbl: Optional[str] = None
+        ml_sug_score: Optional[float] = None
+        if ml_bt_list is not None and ml_out is not None:
+            br = _bar_range_to_beat_range(int(s["s"]), int(s["e"]), b_spans, tmap, ml_bt_list)
+            ml_sug_lbl, sc_sug = ml_out.segment_suggested_label(br)
+            if ml_sug_lbl is not None:
+                ml_sug_score = sc_sug
+
+        pw_info = s.get("ml_pair_info")
+        sec_warns = list(s["warnings"])
+        if s.get("chunk_seam_nearby"):
+            sec_warns.append("Boundary near long-track chunk seam")
+        if s.get("ml_pair_disagreement"):
+            sec_warns.append("DSP vs ML pairwise similarity disagreement")
+
         sections.append(
             SongSection(
                 label=s["label"],
@@ -1804,8 +2263,12 @@ def label_sections(
                 stem_density=s["density"],
                 boundary_confidence=s["boundary_conf"],
                 label_confidence=s["label_confidence"],
+                boundary_score=s.get("boundary_score", s["boundary_conf"]),
+                boundary_probability=s.get("boundary_probability"),
+                label_score=s["label_confidence"],
+                label_source="a0_dsp",
                 evidence=s["evidence"],
-                warnings=list(s["warnings"]),
+                warnings=sec_warns,
                 cluster_id=int(s["cluster_id"]),
                 source="detected",
                 boundary_offset_sec=float(s["boundary_offset_sec"]),
@@ -1817,9 +2280,194 @@ def label_sections(
                 end_beat_qn=q_e,
                 offset_from_nearest_beat_ms=beat_offsets_ms[k],
                 tempo_map_confidence=tmap.global_confidence,
+                ml_boundary_score=s.get("ml_boundary_score"),
+                ml_boundary_probability=s.get("ml_boundary_probability"),
+                ml_pair_relation=pw_info["relation"] if isinstance(pw_info, dict) else None,
+                ml_pair_probs=pw_info["probs"] if isinstance(pw_info, dict) else None,
+                ml_pair_disagreement=bool(s.get("ml_pair_disagreement", False)),
+                ml_suggested_label=ml_sug_lbl,
+                ml_suggested_score=ml_sug_score,
+                chunk_seam_nearby=bool(s.get("chunk_seam_nearby", False)),
+                phrase_prior_note=s.get("phrase_prior_note"),
             )
         )
     return sections
+
+
+# ---------------------------------------------------------------------------
+# Backend-Authoritative Section Edit Coordinate Resolver (Section 7.4)
+# ---------------------------------------------------------------------------
+
+
+def resolve_section_edit_action(
+    sections_raw: list[dict[str, Any]],
+    tempo_map_dict: Optional[dict[str, Any]],
+    bpm: float,
+    time_sig: str,
+    action: str,
+    params: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """
+    Resolve UI marker edits (resnap, edit_bar, split, add) strictly through backend TempoMap.
+    Never reconstructs variable-tempo times from scalar BPM and never moves user_edited markers
+    during automatic resnap.
+    """
+    p = params or {}
+    parts = str(time_sig or "4/4").split("/")
+    ts_num = int(parts[0]) if len(parts) >= 1 and parts[0].isdigit() else 4
+    ts_den = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 4
+
+    secs = [dict(s) for s in (sections_raw or [])]
+    if tempo_map_dict and isinstance(tempo_map_dict, dict):
+        tmap = TempoMap.from_dict(tempo_map_dict)
+    else:
+        max_end = max((float(s.get("end_sec", 0.0)) for s in secs), default=60.0)
+        tmap = build_constant_tempo_map(max(20.0, float(bpm or 120.0)), max(1.0, max_end), ts_num, ts_den, source="daw_map", confidence=0.85)
+
+    def _bar_to_sec(bar_1based: int) -> tuple[float, float]:
+        q = bar_beat_to_beat_position(max(1, int(bar_1based)), 1.0, tmap)
+        t = beat_position_to_time(q, tmap)
+        return t, q
+
+    def _stitch_neighbors(lst: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        lst.sort(key=lambda s: (float(s.get("start_sec", 0.0)), int(s.get("start_bar", 1))))
+        for i in range(len(lst) - 1):
+            nxt = lst[i + 1]
+            lst[i]["end_bar"] = max(int(lst[i]["start_bar"]) + 1, int(nxt["start_bar"]))
+            lst[i]["end_sec"] = round(max(float(lst[i]["start_sec"]) + 0.05, float(nxt["start_sec"])), 4)
+            lst[i]["end_beat_qn"] = round(float(nxt.get("start_beat_qn", time_to_beat_position(float(nxt["start_sec"]), tmap))), 4)
+            lst[i]["raw_end_sec"] = round(float(nxt.get("raw_start_sec", nxt["start_sec"])), 4)
+        return lst
+
+    act = str(action or "").strip().lower()
+    if act == "resnap":
+        mode = str(p.get("snap_mode") or "auto").strip().lower()
+        tol_sec = max(0.05, float(p.get("snap_tolerance_ms", 550.0)) / 1000.0)
+        orig_list = p.get("detected_origin") or []
+        out: list[dict[str, Any]] = []
+        for idx, s in enumerate(secs):
+            if str(s.get("source") or "detected") == "user_edited":
+                # User-locked markers stay locked on automatic resnap (Section 7.4)
+                out.append(s)
+                continue
+            r_s = float(s.get("raw_start_sec", s.get("start_sec", 0.0)))
+            r_e = float(s.get("raw_end_sec", s.get("end_sec", r_s + 1.0)))
+            q_rs = time_to_beat_position(r_s, tmap)
+            q_re = time_to_beat_position(r_e, tmap)
+            bar_s, _ = beat_position_to_bar_beat(q_rs, tmap)
+            bar_e, _ = beat_position_to_bar_beat(max(q_rs + 0.5, q_re), tmap)
+            t_bar_s, _ = _bar_to_sec(bar_s)
+            t_bar_e, _ = _bar_to_sec(max(bar_s + 1, bar_e))
+            t_beat_s = beat_position_to_time(round(q_rs), tmap)
+            t_beat_e = beat_position_to_time(round(q_re), tmap)
+
+            used_mode = mode
+            ns, ne = r_s, r_e
+            if mode == "auto":
+                orig = orig_list[idx] if idx < len(orig_list) and isinstance(orig_list[idx], dict) else None
+                if orig is not None:
+                    ns = float(orig.get("start_sec", r_s))
+                    ne = float(orig.get("end_sec", r_e))
+                    used_mode = str(orig.get("snap_mode", "auto"))
+                elif tmap.global_confidence >= 0.45 and abs(t_bar_s - r_s) <= tol_sec:
+                    ns, ne, used_mode = t_bar_s, max(t_bar_s + 0.05, t_bar_e), "bar"
+                elif tmap.global_confidence >= 0.45 and abs(t_beat_s - r_s) <= tol_sec * 0.65:
+                    ns, ne, used_mode = t_beat_s, max(t_beat_s + 0.05, t_beat_e), "beat"
+                else:
+                    used_mode = "off"
+            elif mode == "beat":
+                ns = max(0.0, t_beat_s)
+                ne = max(ns + 0.05, t_beat_e)
+            elif mode == "bar":
+                ns = max(0.0, t_bar_s)
+                ne = max(ns + 0.05, t_bar_e)
+            else:
+                ns, ne, used_mode = r_s, max(r_s + 0.05, r_e), "off"
+
+            if out and ns <= float(out[-1]["start_sec"]) + 0.05:
+                ns = float(out[-1]["start_sec"]) + 0.05
+            ne = max(ns + 0.05, ne)
+            s["start_sec"] = round(ns, 4)
+            s["end_sec"] = round(ne, 4)
+            s["start_beat_qn"] = round(time_to_beat_position(ns, tmap), 4)
+            s["end_beat_qn"] = round(time_to_beat_position(ne, tmap), 4)
+            s["snap_mode"] = used_mode
+            s["snap_delta_ms"] = round((ns - r_s) * 1000.0, 2)
+            out.append(s)
+        return {"sections": out, "tempo_map_hash": tempo_map_hash(tmap)}
+
+    if act == "edit_bar":
+        idx = int(p.get("index", -1))
+        sb = max(1, int(p.get("start_bar", 1)))
+        if 0 <= idx < len(secs):
+            t_s, q_s = _bar_to_sec(sb)
+            secs[idx]["start_bar"] = sb
+            secs[idx]["start_sec"] = round(t_s, 4)
+            secs[idx]["raw_start_sec"] = round(t_s, 4)
+            secs[idx]["start_beat_qn"] = round(q_s, 4)
+            secs[idx]["snap_mode"] = "bar"
+            secs[idx]["snap_delta_ms"] = 0.0
+            secs[idx]["boundary_confidence"] = 1.0
+            secs[idx]["source"] = "user_edited"
+            secs = _stitch_neighbors(secs)
+        return {"sections": secs, "tempo_map_hash": tempo_map_hash(tmap)}
+
+    if act == "split":
+        idx = int(p.get("index", -1))
+        if 0 <= idx < len(secs):
+            sec = secs[idx]
+            sb = int(sec.get("start_bar", 1))
+            eb = int(sec.get("end_bar", sb + 2))
+            if eb - sb >= 2:
+                mid_bar = sb + (eb - sb) // 2
+                mid_sec, mid_q = _bar_to_sec(mid_bar)
+                left = dict(sec)
+                left["end_bar"] = mid_bar
+                left["end_sec"] = round(mid_sec, 4)
+                left["raw_end_sec"] = round(mid_sec, 4)
+                left["end_beat_qn"] = round(mid_q, 4)
+                left["source"] = "user_edited"
+                right = dict(sec)
+                right["start_bar"] = mid_bar
+                right["start_sec"] = round(mid_sec, 4)
+                right["raw_start_sec"] = round(mid_sec, 4)
+                right["start_beat_qn"] = round(mid_q, 4)
+                right["boundary_confidence"] = 1.0
+                right["snap_delta_ms"] = 0.0
+                right["source"] = "user_edited"
+                secs = secs[:idx] + [left, right] + secs[idx + 1 :]
+        return {"sections": secs, "tempo_map_hash": tempo_map_hash(tmap)}
+
+    if act == "add":
+        sb = max(1, int(p.get("start_bar", 1)))
+        lbl = str(p.get("label") or "VERSE").strip().upper()
+        t_s, q_s = _bar_to_sec(sb)
+        t_e, q_e = _bar_to_sec(sb + 8)
+        added = {
+            "label": lbl,
+            "start_bar": sb,
+            "end_bar": sb + 8,
+            "start_sec": round(t_s, 4),
+            "end_sec": round(max(t_s + 0.05, t_e), 4),
+            "raw_start_sec": round(t_s, 4),
+            "raw_end_sec": round(max(t_s + 0.05, t_e), 4),
+            "start_beat_qn": round(q_s, 4),
+            "end_beat_qn": round(q_e, 4),
+            "snap_mode": "bar",
+            "snap_delta_ms": 0.0,
+            "color_hex": section_color_for(lbl),
+            "boundary_confidence": 1.0,
+            "label_confidence": 1.0,
+            "label_source": "user_edited",
+            "source": "user_edited",
+            "warnings": [],
+        }
+        secs = [s for s in secs if int(s.get("start_bar", -1)) != sb]
+        secs.append(added)
+        secs = _stitch_neighbors(secs)
+        return {"sections": secs, "tempo_map_hash": tempo_map_hash(tmap)}
+
+    raise ValueError(f"Unsupported section edit action: '{action}'")
 
 
 # ---------------------------------------------------------------------------
@@ -1836,13 +2484,14 @@ def analyze_song_structure(
     arrangement_mode: Optional[str] = None,
     extra_warnings: Optional[list[str]] = None,
     config: Optional[StructureConfig] = None,
+    precomputed_feat: Optional[dict[str, Any]] = None,
 ) -> StructureAnalysisResult:
     """
     Full 4-stage Song Structure analysis returning sections, confidence, evidence,
     warnings, and metadata.
     """
     cfg = config or StructureConfig()
-    feat = extract_bar_features(wav_items, bpm, time_sig_num, time_sig_den, cfg=cfg)
+    feat = precomputed_feat if precomputed_feat is not None else extract_bar_features(wav_items, bpm, time_sig_num, time_sig_den, cfg=cfg)
     if feat is None:
         return StructureAnalysisResult(
             sections=[],
@@ -1861,6 +2510,11 @@ def analyze_song_structure(
         has_spans = any(isinstance(it, dict) and (it.get("clip_spans") or it.get("regions")) for it in wav_items)
         eff_mode = "timeline" if has_spans else "aligned_stems"
 
+    tmap: Optional[TempoMap] = feat.get("tempo_map")
+    b_spans = feat.get("bar_spans") or []
+    tmap_sum = tmap.to_summary_dict() if tmap is not None else {}
+    tmap_h = tempo_map_hash(tmap) if tmap is not None else ""
+
     if feat["eff_bars_total"] < cfg.min_active_bars_for_structure:
         warn_short = "Insufficient duration for reliable structure analysis"
         if warn_short not in all_warnings:
@@ -1868,24 +2522,37 @@ def analyze_song_structure(
         sb = feat["song_start_bar"]
         eb = max(sb + 1, feat["n_bars"])
         bar_sec = feat["bar_sec"]
+        ts_short = _tmap_bar_start_t(sb, b_spans, tmap, bar_sec)
+        te_short = max(ts_short + 0.05, _tmap_bar_end_t(eb, b_spans, tmap, bar_sec))
+        q_short_s = time_to_beat_position(ts_short, tmap) if tmap is not None else 0.0
+        q_short_e = time_to_beat_position(te_short, tmap) if tmap is not None else 0.0
+        ml_req_short = cfg.ml_mode in ("hybrid", "shadow")
         return StructureAnalysisResult(
             sections=[
                 SongSection(
                     label="UNKNOWN",
                     start_bar=sb + 1,
                     end_bar=eb + 1,
-                    start_sec=sb * bar_sec,
-                    end_sec=eb * bar_sec,
+                    start_sec=ts_short,
+                    end_sec=te_short,
                     color_hex=section_color_for("UNKNOWN"),
                     energy=0.5,
                     stem_density=0.5,
                     boundary_confidence=0.25,
                     label_confidence=0.10,
+                    boundary_score=0.25,
+                    label_score=0.10,
+                    label_source="a0_dsp",
                     evidence={"novelty": 0.0, "repetition": 0.0, "energy_contrast": 0.0, "role_contrast": 0.0, "harmonic_contrast": 0.0},
                     warnings=[warn_short],
                     cluster_id=0,
                     source="detected",
                     boundary_offset_sec=0.0,
+                    raw_start_sec=ts_short,
+                    raw_end_sec=te_short,
+                    start_beat_qn=q_short_s,
+                    end_beat_qn=q_short_e,
+                    tempo_map_confidence=tmap.global_confidence if tmap is not None else 0.5,
                 )
             ],
             arrangement_mode=eff_mode,
@@ -1897,17 +2564,88 @@ def analyze_song_structure(
             active_end_bar=feat["n_bars"],
             boundary_scores=[],
             cluster_assignments=[0],
+            tempo_map_summary=tmap_sum,
+            analysis_engine="dsp",
+            ml_requested=ml_req_short,
+            ml_status="fallback" if ml_req_short else "disabled",
+            fallback_reason="INSUFFICIENT_BEATS" if ml_req_short else None,
+            tempo_map_hash=tmap_h,
+            tempo_map=tmap,
         )
 
-    b_out = detect_boundaries(feat, cfg)
+    # Lazy optional A3 ML inference (never imports numpy/onnxruntime when ml_mode == "off")
+    ml_mode = (cfg.ml_mode or "off").strip().lower()
+    ml_requested = ml_mode in ("shadow", "hybrid")
+    ml_out: Any = None
+    ml_status = "disabled"
+    ml_engine = "dsp"
+    ml_fallback_reason: Optional[str] = None
+    ml_diag: dict[str, Any] = {}
+
+    if ml_requested and tmap is not None:
+        if cfg.ml_precomputed_outcome is not None:
+            ml_out = cfg.ml_precomputed_outcome
+        else:
+            from engine.dsp.ml_structure import run_a3_inference
+
+            ml_out = run_a3_inference(
+                feat.get("normalized_items") or [],
+                tmap,
+                model_dir=cfg.ml_model_dir,
+                allow_research_models=cfg.allow_research_models,
+                require_calibration=cfg.ml_require_calibration,
+                timeout_sec=cfg.ml_timeout_sec,
+            )
+        for mw in (getattr(ml_out, "warnings", None) or []):
+            if mw not in all_warnings:
+                all_warnings.append(mw)
+        if getattr(ml_out, "used", False):
+            if ml_mode == "shadow":
+                ml_status = "shadow"
+                ml_engine = "dsp"
+                ml_diag = {
+                    "n_beats": int(len(ml_out.beat_times_sec)) if ml_out.beat_times_sec is not None else 0,
+                    "is_calibrated": bool(ml_out.is_calibrated),
+                    "used_pos_input": bool(ml_out.used_pos_input),
+                    "n_seam_beats": len(ml_out.seam_beats or []),
+                    "runtime_sec": float(ml_out.runtime_sec),
+                }
+            else:
+                ml_status = "used"
+                ml_engine = "hybrid"
+                ml_diag = {
+                    "n_beats": int(len(ml_out.beat_times_sec)) if ml_out.beat_times_sec is not None else 0,
+                    "is_calibrated": bool(ml_out.is_calibrated),
+                    "used_pos_input": bool(ml_out.used_pos_input),
+                    "n_seam_beats": len(ml_out.seam_beats or []),
+                    "runtime_sec": float(ml_out.runtime_sec),
+                }
+        else:
+            ml_status = "fallback"
+            ml_engine = "dsp"
+            ml_fallback_reason = getattr(ml_out, "fallback_reason", None) or "ML_UNAVAILABLE"
+
+    b_out = detect_boundaries(feat, cfg, ml_out=(ml_out if ml_mode == "hybrid" else None))
     for w in feat["warnings"]:
         if w not in all_warnings:
             all_warnings.append(w)
     seg_infos = b_out["seg_infos"]
-    clusters, seg_cluster = group_sections(seg_infos, cfg)
-    sections = label_sections(seg_infos, clusters, seg_cluster, feat, cfg)
+    clusters, seg_cluster = group_sections(
+        seg_infos,
+        cfg,
+        ml_out=(ml_out if ml_mode == "hybrid" else None),
+        tempo_map=tmap,
+        bar_spans=b_spans,
+    )
+    sections = label_sections(
+        seg_infos,
+        clusters,
+        seg_cluster,
+        feat,
+        cfg,
+        ml_out=(ml_out if ml_requested else None),
+    )
 
-    tmap_summary = feat["tempo_map"].to_summary_dict() if feat.get("tempo_map") else {}
     return StructureAnalysisResult(
         sections=sections,
         arrangement_mode=eff_mode,
@@ -1919,7 +2657,19 @@ def analyze_song_structure(
         active_end_bar=feat["n_bars"],
         boundary_scores=[round(float(s.boundary_confidence), 4) for s in sections],
         cluster_assignments=[int(s.cluster_id) for s in sections],
-        tempo_map_summary=tmap_summary,
+        tempo_map_summary=tmap_sum,
+        analysis_engine=ml_engine,
+        ml_requested=ml_requested,
+        ml_status=ml_status,
+        ml_model_version=getattr(ml_out, "model_version", None) if ml_out is not None else None,
+        ml_model_sha256=getattr(ml_out, "model_sha256", None) if ml_out is not None else None,
+        ml_license_tier=getattr(ml_out, "license_tier", None) if ml_out is not None else None,
+        fusion_profile=b_out.get("fusion_profile"),
+        calibration_version=getattr(ml_out, "calibration_version", None) if (ml_out is not None and getattr(ml_out, "is_calibrated", False)) else None,
+        fallback_reason=ml_fallback_reason,
+        tempo_map_hash=tmap_h,
+        tempo_map=tmap,
+        ml_diagnostics=ml_diag,
     )
 
 

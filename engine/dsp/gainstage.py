@@ -6,8 +6,17 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from engine.core.classifier import classify_track
+from engine.dsp.beat_grid import (
+    TempoMap,
+    bar_beat_to_beat_position,
+    beat_position_to_bar_beat,
+    beat_position_to_time,
+    build_constant_tempo_map,
+    tempo_map_hash,
+    time_to_beat_position,
+)
 from engine.dsp.silence import _parse_wav_header
-from engine.dsp.structure import SongSection, analyze_song_structure, detect_song_structure
+from engine.dsp.structure import SongSection, StructureConfig, analyze_song_structure, detect_song_structure
 
 
 @dataclass
@@ -358,10 +367,11 @@ def build_gain_windows(
     time_sig_num: int = 4,
     time_sig_den: int = 4,
     window_bars: int = 8,
+    tempo_map: Optional[TempoMap] = None,
 ) -> list[dict[str, Any]]:
     """
     Build pattern-aligned gain-staging windows strictly inside each SongSection.
-    Never crosses section boundaries (e.g. never mixes 4b Intro + 4b Verse).
+    Uses TempoMap bar coordinates whenever available (no scalar BPM reconstruction).
     """
     if not sections or bpm <= 0.0:
         return []
@@ -369,6 +379,11 @@ def build_gain_windows(
     bar_sec = (60.0 / float(bpm)) * max(1, int(time_sig_num)) * (4.0 / max(1, int(time_sig_den)))
     eff_scale = 2 if bpm < 85.0 else 1
     windows: list[dict[str, Any]] = []
+
+    def _bar_t(bar_1based: int) -> float:
+        if tempo_map is not None:
+            return float(beat_position_to_time(bar_beat_to_beat_position(max(1, int(bar_1based)), 1.0, tempo_map), tempo_map))
+        return (max(1, int(bar_1based)) - 1) * bar_sec
 
     for sec in sections:
         sec_daw_bars = max(1, sec.end_bar - sec.start_bar)
@@ -397,8 +412,8 @@ def build_gain_windows(
                     "label": sec.label,
                     "start_bar": cur,
                     "end_bar": nxt,
-                    "start_sec": (cur - 1) * bar_sec,
-                    "end_sec": (nxt - 1) * bar_sec,
+                    "start_sec": sec.start_sec if cur == sec.start_bar else _bar_t(cur),
+                    "end_sec": sec.end_sec if nxt == sec.end_bar else _bar_t(nxt),
                 }
             )
             cur = nxt
@@ -916,19 +931,33 @@ def plan_track_gain_staging(
     }
 
 
-def _sections_from_override(sections_override: list[dict[str, Any]], bpm: float, ts_num: int, ts_den: int) -> list[SongSection]:
+def _sections_from_override(
+    sections_override: list[dict[str, Any]],
+    bpm: float,
+    ts_num: int,
+    ts_den: int,
+    tempo_map: Optional[TempoMap] = None,
+) -> list[SongSection]:
     from engine.dsp.structure import section_color_for
 
     bar_sec = (60.0 / max(20.0, float(bpm))) * max(1, int(ts_num)) * (4.0 / max(1, int(ts_den)))
+
+    def _bar_t(bar_1based: int) -> float:
+        if tempo_map is not None:
+            return float(beat_position_to_time(bar_beat_to_beat_position(max(1, int(bar_1based)), 1.0, tempo_map), tempo_map))
+        return (max(1, int(bar_1based)) - 1) * bar_sec
+
     out: list[SongSection] = []
-    ordered = sorted(sections_override, key=lambda x: int(x.get("start_bar", 1)))
+    ordered = sorted(sections_override, key=lambda x: (float(x.get("start_sec", 0.0)), int(x.get("start_bar", 1))))
     for i, item in enumerate(ordered):
         sb = max(1, int(item.get("start_bar", 1)))
         eb = int(item.get("end_bar") or (ordered[i + 1].get("start_bar") if i + 1 < len(ordered) else sb + 8))
         eb = max(sb + 1, eb)
-        ss = float(item["start_sec"]) if "start_sec" in item else (sb - 1) * bar_sec
-        es = float(item["end_sec"]) if "end_sec" in item else (eb - 1) * bar_sec
+        ss = float(item["start_sec"]) if "start_sec" in item else _bar_t(sb)
+        es = float(item["end_sec"]) if "end_sec" in item else _bar_t(eb)
         lbl = str(item.get("label") or "VERSE").strip().upper()
+        q_s = float(item["start_beat_qn"]) if "start_beat_qn" in item else (time_to_beat_position(ss, tempo_map) if tempo_map is not None else 0.0)
+        q_e = float(item["end_beat_qn"]) if "end_beat_qn" in item else (time_to_beat_position(es, tempo_map) if tempo_map is not None else 0.0)
         out.append(
             SongSection(
                 label=lbl,
@@ -941,11 +970,23 @@ def _sections_from_override(sections_override: list[dict[str, Any]], bpm: float,
                 stem_density=float(item.get("stem_density", 0.5)),
                 boundary_confidence=float(item.get("boundary_confidence", 1.0)),
                 label_confidence=float(item.get("label_confidence", 1.0)),
+                boundary_score=None if item.get("boundary_score") is None else float(item["boundary_score"]),
+                boundary_probability=None if item.get("boundary_probability") is None else float(item["boundary_probability"]),
+                label_score=None if item.get("label_score") is None else float(item["label_score"]),
+                label_source=str(item.get("label_source") or "user_edited"),
                 evidence=dict(item.get("evidence") or {}),
                 warnings=list(item.get("warnings") or []),
                 cluster_id=int(item.get("cluster_id", -1)),
                 source=str(item.get("source") or "user_edited"),
                 boundary_offset_sec=float(item.get("boundary_offset_sec", 0.0)),
+                raw_start_sec=float(item.get("raw_start_sec", ss)),
+                raw_end_sec=float(item.get("raw_end_sec", es)),
+                snap_mode=str(item.get("snap_mode") or "bar"),
+                snap_delta_ms=float(item.get("snap_delta_ms", 0.0)),
+                start_beat_qn=q_s,
+                end_beat_qn=q_e,
+                offset_from_nearest_beat_ms=float(item.get("offset_from_nearest_beat_ms", 0.0)),
+                tempo_map_confidence=float(item.get("tempo_map_confidence", tempo_map.global_confidence if tempo_map is not None else 1.0)),
             )
         )
     return out
@@ -956,6 +997,10 @@ def analyze_project_gain_staging(
     cfg: Optional[GainStageConfig] = None,
     sections_override: Optional[list[dict[str, Any]]] = None,
     mode_overrides: Optional[dict[str, str]] = None,
+    tempo_map_override: Optional[dict[str, Any]] = None,
+    ml_mode: str = "off",
+    ml_model_dir: Optional[str] = None,
+    allow_research_models: bool = False,
 ) -> dict[str, Any]:
     """Inspect any supported DAW project and compute its full Gain-Staging + Marker plan."""
     from engine.core.inspector import inspect_daw_project
@@ -1026,10 +1071,37 @@ def analyze_project_gain_staging(
     if timeline_origin_sec < 0.05:
         timeline_origin_sec = 0.0
 
+    tempo_map_obj: Optional[TempoMap] = None
     tempo_map_summary: dict[str, Any] = {}
+    tmap_hash = ""
+    struct_meta: dict[str, Any] = {
+        "analysis_engine": "dsp",
+        "ml_requested": False,
+        "ml_status": "disabled",
+        "ml_model_version": None,
+        "ml_model_sha256": None,
+        "ml_license_tier": None,
+        "fusion_profile": None,
+        "calibration_version": None,
+        "fallback_reason": None,
+    }
     if sections_override is not None and len(sections_override) > 0:
-        sections = _sections_from_override(sections_override, bpm, ts_num, ts_den)
+        if tempo_map_override and isinstance(tempo_map_override, dict):
+            tempo_map_obj = TempoMap.from_dict(tempo_map_override)
+            tempo_map_summary = tempo_map_obj.to_summary_dict()
+            tmap_hash = tempo_map_hash(tempo_map_obj)
+        else:
+            est_dur = max((float(s.get("end_sec", 0.0)) for s in sections_override), default=60.0)
+            tempo_map_obj = build_constant_tempo_map(bpm, max(1.0, est_dur), ts_num, ts_den, source="daw_map", confidence=0.85)
+            tempo_map_summary = tempo_map_obj.to_summary_dict()
+            tmap_hash = tempo_map_hash(tempo_map_obj)
+        sections = _sections_from_override(sections_override, bpm, ts_num, ts_den, tempo_map=tempo_map_obj)
     else:
+        st_cfg = StructureConfig(
+            ml_mode=ml_mode if ml_mode in ("off", "shadow", "hybrid") else "off",
+            ml_model_dir=ml_model_dir,
+            allow_research_models=allow_research_models,
+        )
         st_res = analyze_song_structure(
             wav_items,
             bpm,
@@ -1037,12 +1109,34 @@ def analyze_project_gain_staging(
             ts_den,
             arrangement_mode=arrangement_mode,
             extra_warnings=structure_warnings,
+            config=st_cfg,
         )
         sections = st_res.sections
         structure_warnings = list(st_res.warnings)
+        tempo_map_obj = st_res.tempo_map
         tempo_map_summary = dict(st_res.tempo_map_summary or {})
+        tmap_hash = st_res.tempo_map_hash
+        struct_meta = {
+            "analysis_engine": st_res.analysis_engine,
+            "ml_requested": bool(st_res.ml_requested),
+            "ml_status": st_res.ml_status,
+            "ml_model_version": st_res.ml_model_version,
+            "ml_model_sha256": st_res.ml_model_sha256,
+            "ml_license_tier": st_res.ml_license_tier,
+            "fusion_profile": st_res.fusion_profile,
+            "calibration_version": st_res.calibration_version,
+            "fallback_reason": st_res.fallback_reason,
+        }
         if not used_timeline_spans and timeline_origin_sec > 0.0:
-            bar_sec = (60.0 / max(20.0, bpm)) * max(1, ts_num) * (4.0 / max(1, ts_den))
+            if tempo_map_obj is not None:
+                tempo_map_obj = TempoMap.from_dict({
+                    **tempo_map_obj.to_dict(),
+                    "project_start_sec": float(tempo_map_obj.project_start_sec) + timeline_origin_sec,
+                    "first_downbeat_sec": None if tempo_map_obj.first_downbeat_sec is None else float(tempo_map_obj.first_downbeat_sec) + timeline_origin_sec,
+                    "duration_sec": float(tempo_map_obj.duration_sec) + timeline_origin_sec,
+                })
+                tempo_map_summary = tempo_map_obj.to_summary_dict()
+                tmap_hash = tempo_map_hash(tempo_map_obj)
             for s in sections:
                 s.start_sec = round(s.start_sec + timeline_origin_sec, 4)
                 s.end_sec = round(s.end_sec + timeline_origin_sec, 4)
@@ -1050,10 +1144,17 @@ def analyze_project_gain_staging(
                     s.raw_start_sec = round(s.raw_start_sec + timeline_origin_sec, 4)
                 if s.raw_end_sec is not None:
                     s.raw_end_sec = round(s.raw_end_sec + timeline_origin_sec, 4)
-                s.start_bar = max(1, 1 + int(round(s.start_sec / bar_sec)))
-                s.end_bar = max(s.start_bar + 1, 1 + int(round(s.end_sec / bar_sec)))
+                if tempo_map_obj is not None:
+                    qs = time_to_beat_position(s.start_sec, tempo_map_obj)
+                    qe = time_to_beat_position(s.end_sec, tempo_map_obj)
+                    sb_m, _ = beat_position_to_bar_beat(qs, tempo_map_obj)
+                    eb_m, _ = beat_position_to_bar_beat(max(qs + 0.5, qe), tempo_map_obj)
+                    s.start_bar = max(1, sb_m)
+                    s.end_bar = max(s.start_bar + 1, eb_m)
+                    s.start_beat_qn = qs
+                    s.end_beat_qn = qe
 
-    windows = build_gain_windows(sections, bpm, ts_num, ts_den, window_bars=cfg.window_bars)
+    windows = build_gain_windows(sections, bpm, ts_num, ts_den, window_bars=cfg.window_bars, tempo_map=tempo_map_obj)
 
     scan_cache: dict[str, dict[str, Any]] = {}
     track_plans: list[dict[str, Any]] = []
@@ -1097,6 +1198,9 @@ def analyze_project_gain_staging(
         "arrangement_mode": arrangement_mode,
         "structure_warnings": structure_warnings,
         "tempo_map_summary": tempo_map_summary,
+        "tempo_map": tempo_map_obj.to_compact_dict() if tempo_map_obj is not None else None,
+        "tempo_map_hash": tmap_hash,
+        **struct_meta,
         "sections": [s.to_dict() for s in sections],
         "windows": windows,
         "tracks": track_plans,
