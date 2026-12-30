@@ -849,14 +849,25 @@ def _find_mroot_track_table(buf: bytes, mroot_end: Optional[int] = None) -> tupl
         if mroot_end is None:
             raise AssertionError("Missing MLoudnessTrackEvent and mroot_end")
         end_anchor = mroot_end - 8
-    for cand in range(1, 2000):
+    for cand in range(1, 4096):
         ts = end_anchor - cand * 10
-        if ts >= 2 and struct.unpack(">H", buf[ts - 2 : ts])[0] == cand:
-            if (
-                struct.unpack(">H", buf[ts : ts + 2])[0] == 1
-                and struct.unpack(">H", buf[end_anchor - 10 : end_anchor - 8])[0] == cand
-            ):
-                return ts, end_anchor, cand
+        if ts < 2:
+            break
+        if struct.unpack(">H", buf[ts - 2 : ts])[0] != cand:
+            continue
+        prev_id = 0
+        ok = True
+        for k in range(cand):
+            id_k, ptr_k = struct.unpack(">HQ", buf[ts + k * 10 : ts + (k + 1) * 10])
+            if id_k <= prev_id or ptr_k >= 0x100000000:
+                ok = False
+                break
+            if cand == 1 and not (ptr_k == 0 or ptr_k >= 0x40):
+                ok = False
+                break
+            prev_id = id_k
+        if ok:
+            return ts, end_anchor, cand
     raise AssertionError("Không tìm thấy bảng track MRoot")
 
 
@@ -956,11 +967,31 @@ def _resolve_structural_pointers(
                     assembled[vf[2] : vf[2] + 8] = struct.pack(">Q", cand)
 
     mdte_list = by_name.get("MDeviceTrackEvent", [])
-    for mft in by_name.get("MFolderTrack", []):
+    mft_list = by_name.get("MFolderTrack", [])
+    for mft in mft_list:
         child_mdtes = [d for d in mdte_list if mft[2] <= d[0] and d[3] <= mft[3]]
-        p_tggf = assembled.find(b"tGgF\x00\x12", mft[2], mft[3])
-        if p_tggf != -1 and len(child_mdtes) == 1:
-            assembled[p_tggf + 6 : p_tggf + 14] = struct.pack(">Q", child_mdtes[0][1])
+        nested_mfts = [nf for nf in mft_list if nf is not mft and mft[2] <= nf[0] and nf[3] <= mft[3]]
+        search_pos = mft[2]
+        while True:
+            p_tggf = assembled.find(b"tGgF\x00\x12", search_pos, mft[3])
+            if p_tggf == -1:
+                break
+            search_pos = p_tggf + 6
+            if any(nf[2] <= p_tggf < nf[3] for nf in nested_mfts):
+                continue
+            if p_tggf + 14 > mft[3]:
+                continue
+            cur_ptr = struct.unpack(">Q", assembled[p_tggf + 6 : p_tggf + 14])[0]
+            if len(child_mdtes) == 1:
+                assembled[p_tggf + 6 : p_tggf + 14] = struct.pack(">Q", child_mdtes[0][1])
+            elif shift_fn is not None and cur_ptr != 0 and (cur_ptr & 0x8000000000000000) == 0:
+                cand = shift_fn(cur_ptr)
+                if cand in sz_to_obj and sz_to_obj[cand][4] == "MDeviceTrackEvent":
+                    assembled[p_tggf + 6 : p_tggf + 14] = struct.pack(">Q", cand)
+                elif child_mdtes and (cur_ptr not in sz_to_obj or sz_to_obj[cur_ptr][4] != "MDeviceTrackEvent"):
+                    assembled[p_tggf + 6 : p_tggf + 14] = struct.pack(">Q", child_mdtes[0][1])
+            elif child_mdtes and (cur_ptr not in sz_to_obj or sz_to_obj[cur_ptr][4] != "MDeviceTrackEvent"):
+                assembled[p_tggf + 6 : p_tggf + 14] = struct.pack(">Q", child_mdtes[0][1])
 
     clip_sz_by_name = {}
     for pac in by_name.get("PAudioClip", []):
@@ -1069,7 +1100,7 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None, chec
             f"Unexpected sub-object inside MAudioEvent @{mae[0]:#x} event_tail_after_nulls"
         )
         ev_tail = arch[pos:vcn0]
-        assert len(ev_tail) >= 14 and ev_tail[-6:] == b"\x00" * 6, (
+        assert len(ev_tail) >= 14 and ev_tail[-6:-1] == b"\x00" * 5 and ev_tail[-1] in (0, 1), (
             f"Corrupt MAudioEvent @{mae[0]:#x} tail (len={len(ev_tail)}, tail6={ev_tail[-6:].hex()})"
         )
         slen = struct.unpack(">I", ev_tail[:4])[0]
@@ -1089,7 +1120,7 @@ def validate_nuendo_arch(arch: bytes, expected_clips: Optional[int] = None, chec
             val = struct.unpack(">Q", arch[idx : idx + 8])[0]
             tgt = val & 0x7FFFFFFFFFFFFFFF
             sz = struct.unpack(">Q", arch[idx + 8 : idx + 16])[0]
-            if 0x40 <= tgt < len(arch) and sz < len(arch):
+            if 0x40 <= tgt < len(arch) and sz < len(arch) and (sz > 0 or tgt in tags):
                 enc = [o[4] for o in objs if o[2] <= idx < o[3]]
                 inner = enc[-1] if enc else "TOP"
                 # Ignore IEEE-754 float64 -2.0 / 0x3ff0... inside curve/fade interpolators or MAudioEvent
@@ -2622,19 +2653,20 @@ def apply_gain_staging_nuendo(
                 ph = _PH_LIN_INTERP if cname == "MLinearInterpolator" else (_PH_FADE_IN if cname == "MFadeIn" else _PH_FADE_OUT)
                 reps.append((o[0], o[1], ph))
 
-    # Expand MRoot table if we inserted a brand-new visible Marker Track
-    old_p_ml = a_tgt.find(b"MLoudnessTrackEvent") - 12
-    old_tbl_cnt = None
-    old_table_start = None
-    for cand in range(1, 2000):
-        ts = old_p_ml - cand * 10
-        if ts >= 2 and struct.unpack(">H", a_tgt[ts - 2 : ts])[0] == cand:
-            if struct.unpack(">H", a_tgt[ts : ts + 2])[0] == 1 and struct.unpack(">H", a_tgt[old_p_ml - 10 : old_p_ml - 8])[0] == cand:
-                old_tbl_cnt = cand
-                old_table_start = ts
-                break
-    if delta_mt_tbl != 0 and old_tbl_cnt is not None and old_table_start is not None:
-        new_tbl_cnt = old_tbl_cnt + delta_mt_tbl
+    # Expand MRoot table only when adding a net-new Marker Track pointer
+    mroot_objs_gs = [o for o in objs if o[4] == "MRoot"]
+    mroot_end_gs = mroot_objs_gs[0][3] if mroot_objs_gs else len(a_tgt)
+    old_table_start, old_p_ml, old_tbl_cnt = _find_mroot_track_table(a_tgt, mroot_end_gs)
+    orig_sz_to_obj_gs = {o[1]: o for o in objs}
+    old_tbl_mt_cnt_gs = sum(
+        1
+        for k in range(old_tbl_cnt)
+        if (orig_sz_to_obj_gs.get(struct.unpack(">HQ", a_tgt[old_table_start + k * 10 : old_table_start + (k + 1) * 10])[1]) or (None,) * 5)[4]
+        == "MMarkerTrackEvent"
+    )
+    eff_delta_mt_tbl = (1 - old_tbl_mt_cnt_gs) if (update_markers and markers) else 0
+    if eff_delta_mt_tbl != 0:
+        new_tbl_cnt = old_tbl_cnt + eff_delta_mt_tbl
         reps.append(
             (
                 old_table_start - 2,
