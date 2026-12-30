@@ -653,68 +653,99 @@ def resample_poly_np(x: Any, sr_in: int, sr_out: int, np: Any) -> Any:
     """
     Pure-NumPy Kaiser-windowed polyphase rational resampler matching
     scipy.signal.resample_poly(x, up, down) without requiring scipy.
+    Uses two-stage 2x decimation when sr_in >= 4 * sr_out (e.g. 96k -> 48k -> 22.05k).
     """
-    x_arr = np.asarray(x, dtype=np.float64)
+    x_arr = np.asarray(x, dtype=np.float32)
     if x_arr.size == 0 or sr_in == sr_out:
-        return x_arr.astype(np.float32, copy=False)
+        return x_arr
+    if sr_in >= 4 * sr_out and sr_in % 2 == 0:
+        half = resample_poly_np(x_arr, sr_in, sr_in // 2, np)
+        return resample_poly_np(half, sr_in // 2, sr_out, np)
+
     g = math.gcd(int(sr_in), int(sr_out))
     up = int(sr_out) // g
     down = int(sr_in) // g
     if up == 1 and down == 1:
-        return x_arr.astype(np.float32, copy=False)
+        return x_arr
 
-    h = _kaiser_sinc_filter(up, down, np)
+    h = _kaiser_sinc_filter(up, down, np).astype(np.float32)
     half_len = (h.size - 1) // 2
     n_in = x_arr.size
     n_out = int(math.ceil(n_in * up / float(down)))
 
-    # Fast path for exact integer decimation (e.g., 44100 -> 22050)
+    # Fast path for exact integer decimation (e.g., 44100 -> 22050, 96000 -> 48000)
     if up == 1:
         pad = half_len
         xp = np.pad(x_arr, (pad, pad), mode="constant")
-        # Only compute output indices 0, down, 2*down, ...
-        out = np.zeros(n_out, dtype=np.float64)
+        out = np.zeros(n_out, dtype=np.float32)
         for k in range(h.size):
-            hk = h[k]
+            hk = np.float32(h[k])
             if hk == 0.0:
                 continue
             src = xp[k : k + n_out * down : down]
             out[: src.size] += hk * src
-        return out.astype(np.float32)
+        return out
 
     # Exact general rational polyphase filterbank (e.g. 48000 -> 22050: up=147, down=320)
-    # Index relationship: output m corresponds to upsampled index m*down + half_len
-    # Using input index n = floor((m*down + half_len - k) / up), phase p = (m*down + half_len - k) % up
     phase_len = int(math.ceil(h.size / float(up)))
-    # Pad h to multiple of up
-    h_pad = np.zeros(phase_len * up, dtype=np.float64)
+    h_pad = np.zeros(phase_len * up, dtype=np.float32)
     h_pad[: h.size] = h
-    # Polyphase rows: P[p, r] = h_pad[p + r*up]
     poly = h_pad.reshape(phase_len, up).T  # (up, phase_len)
 
-    # Pad input symmetrically on left/right to mirror zero-padded convolution
     pad_l = phase_len
     pad_r = phase_len + down + 2
     xp = np.pad(x_arr, (pad_l, pad_r), mode="constant")
 
     m = np.arange(n_out, dtype=np.int64)
     u_idx = m * down + half_len
-    q_idx = u_idx // up  # floor division (non-negative)
+    q_idx = u_idx // up
     p_idx = u_idx % up
 
-    out = np.zeros(n_out, dtype=np.float64)
+    out = np.zeros(n_out, dtype=np.float32)
     block = 32768
     for b0 in range(0, n_out, block):
         b1 = min(n_out, b0 + block)
         qb = q_idx[b0:b1]
         pb = p_idx[b0:b1]
-        acc = np.zeros(b1 - b0, dtype=np.float64)
+        acc = np.zeros(b1 - b0, dtype=np.float32)
         for r in range(phase_len):
-            # In linear conv: y_up[u] = sum_k h[k] * x_up[u-k]; with k = p + r*up -> n = q - r
             idx_in = pad_l + qb - r
             acc += poly[pb, r] * xp[idx_in]
         out[b0:b1] = acc
-    return out.astype(np.float32)
+    return out
+
+
+def _add_to_sr_buf(
+    buf_map: dict[int, Any],
+    len_map: dict[int, int],
+    sr_key: int,
+    dst_off: int,
+    mono_chunk: Any,
+    gain: float,
+    np: Any,
+) -> None:
+    if mono_chunk.size == 0 or gain == 0.0:
+        return
+    need = dst_off + int(mono_chunk.size)
+    buf = buf_map.get(sr_key)
+    if buf is None:
+        cap = max(need, sr_key * 16)
+        buf = np.zeros(cap, dtype=np.float32)
+        buf_map[sr_key] = buf
+    elif need > buf.size:
+        new_cap = max(need, buf.size * 2)
+        new_buf = np.zeros(new_cap, dtype=np.float32)
+        cur_len = len_map.get(sr_key, 0)
+        if cur_len > 0:
+            new_buf[:cur_len] = buf[:cur_len]
+        buf = new_buf
+        buf_map[sr_key] = buf
+    if gain == 1.0:
+        buf[dst_off:need] += mono_chunk
+    else:
+        buf[dst_off:need] += mono_chunk * np.float32(gain)
+    if need > len_map.get(sr_key, 0):
+        len_map[sr_key] = need
 
 
 def assemble_timeline_22k(
@@ -725,16 +756,17 @@ def assemble_timeline_22k(
 ) -> tuple[Any, int, list[str]]:
     """
     Decode original source audio files directly and assemble the DAW AudioRegion timeline
-    at 22,050 Hz. Explicitly forbids any 8 kHz canonical buffer input.
+    at 22,050 Hz. Uses linearity of resampling (sum-first per sample rate, then resample
+    each rate once) and chunked 16s streaming to stay fast & low-RAM on 96 kHz multitracks.
+    Explicitly forbids any 8 kHz canonical buffer input.
     """
     if sr_guard is not None and int(sr_guard) == CANONICAL_SR:
         raise ValueError("8 kHz canonical stream is forbidden in the ML 22.05 kHz feature path.")
 
     np, _ = _lazy_import_ml()
     warnings: list[str] = []
-    # Pass 1: collect exact decoded timeline mono clips to size mix buffer once
-    placed: list[tuple[int, Any, float]] = []
-    max_len = 0
+    mix_by_sr: dict[int, Any] = {}
+    len_by_sr: dict[int, int] = {}
 
     for item in normalized_items:
         wp = str(item.get("wav_path") or "")
@@ -755,53 +787,82 @@ def assemble_timeline_22k(
                 if src_sr <= CANONICAL_SR:
                     warnings.append(f"Source audio {os.path.basename(wp)} native SR={src_sr} Hz (<=8 kHz).")
 
+                chunk_frames = max(src_sr, int(src_sr * 16))
                 if regions:
                     active_regs = [r for r in regions if (not r.muted) and r.end_sec > r.start_sec + 1e-4]
                     for reg in active_regs:
                         stretch = float(reg.stretch_ratio) if getattr(reg, "stretch_ratio", 1.0) > 0.05 else 1.0
                         reg_dur = float(reg.end_sec - reg.start_sec)
+                        gain = float(reg.gain_linear)
                         src_s = max(0.0, float(reg.source_offset_sec))
                         src_e = src_s + reg_dur * stretch
                         sf0 = max(0, min(total_frames, int(round(src_s * src_sr))))
                         sf1 = max(sf0, min(total_frames, int(round(src_e * src_sr))))
                         if sf1 <= sf0:
                             continue
-                        f.seek(data_off + sf0 * ba)
-                        raw = f.read((sf1 - sf0) * ba)
-                        chs = _decode_chunk_np(raw, afmt, nch, ba, bps, np)
-                        if chs.shape[1] == 0:
-                            continue
-                        mono = _downmix_safe_np(chs, np)
-                        if src_sr != target_sr:
-                            mono = resample_poly_np(mono, src_sr, target_sr, np)
-                        tgt_n = max(1, int(round(reg_dur * target_sr)))
-                        if abs(stretch - 1.0) > 1e-3 and mono.size > 1:
-                            xi = np.linspace(0.0, float(mono.size - 1), tgt_n)
-                            mono = np.interp(xi, np.arange(mono.size, dtype=np.float64), mono).astype(np.float32)
-                        dst_off = max(0, int(round(float(reg.start_sec) * target_sr)))
-                        placed.append((dst_off, mono, float(reg.gain_linear)))
-                        max_len = max(max_len, dst_off + int(mono.size))
+                        if abs(stretch - 1.0) > 1e-3:
+                            f.seek(data_off + sf0 * ba)
+                            raw = f.read((sf1 - sf0) * ba)
+                            chs = _decode_chunk_np(raw, afmt, nch, ba, bps, np)
+                            if chs.shape[1] == 0:
+                                continue
+                            mono = _downmix_safe_np(chs, np)
+                            if src_sr != target_sr:
+                                mono = resample_poly_np(mono, src_sr, target_sr, np)
+                            tgt_n = max(1, int(round(reg_dur * target_sr)))
+                            if mono.size > 1:
+                                xi = np.linspace(0.0, float(mono.size - 1), tgt_n)
+                                mono = np.interp(xi, np.arange(mono.size, dtype=np.float64), mono).astype(np.float32)
+                            dst_off = max(0, int(round(float(reg.start_sec) * target_sr)))
+                            _add_to_sr_buf(mix_by_sr, len_by_sr, target_sr, dst_off, mono, gain, np)
+                        else:
+                            dst_base = max(0, int(round(float(reg.start_sec) * src_sr)))
+                            cur = sf0
+                            while cur < sf1:
+                                nxt = min(sf1, cur + chunk_frames)
+                                f.seek(data_off + cur * ba)
+                                raw = f.read((nxt - cur) * ba)
+                                chs = _decode_chunk_np(raw, afmt, nch, ba, bps, np)
+                                if chs.shape[1] > 0:
+                                    mono = _downmix_safe_np(chs, np)
+                                    _add_to_sr_buf(mix_by_sr, len_by_sr, src_sr, dst_base + (cur - sf0), mono, gain, np)
+                                cur = nxt
                 else:
-                    f.seek(data_off)
-                    raw = f.read(data_sz)
-                    chs = _decode_chunk_np(raw, afmt, nch, ba, bps, np)
-                    if chs.shape[1] == 0:
-                        continue
-                    mono = _downmix_safe_np(chs, np)
-                    if src_sr != target_sr:
-                        mono = resample_poly_np(mono, src_sr, target_sr, np)
-                    placed.append((0, mono, 1.0))
-                    max_len = max(max_len, int(mono.size))
+                    cur = 0
+                    while cur < total_frames:
+                        nxt = min(total_frames, cur + chunk_frames)
+                        f.seek(data_off + cur * ba)
+                        raw = f.read((nxt - cur) * ba)
+                        chs = _decode_chunk_np(raw, afmt, nch, ba, bps, np)
+                        if chs.shape[1] > 0:
+                            mono = _downmix_safe_np(chs, np)
+                            _add_to_sr_buf(mix_by_sr, len_by_sr, src_sr, cur, mono, 1.0, np)
+                        cur = nxt
         except OSError as exc:
             warnings.append(f"ML frontend failed to read {os.path.basename(wp)}: {exc}")
+
+    if not len_by_sr:
+        return np.zeros(0, dtype=np.float32), target_sr, warnings
+
+    resampled_parts: list[Any] = []
+    max_len = 0
+    for sr_k, n_k in len_by_sr.items():
+        if n_k <= 0:
+            continue
+        seg = mix_by_sr[sr_k][:n_k]
+        if sr_k != target_sr:
+            seg = resample_poly_np(seg, sr_k, target_sr, np)
+        resampled_parts.append(seg)
+        if seg.size > max_len:
+            max_len = int(seg.size)
+    mix_by_sr.clear()
 
     if max_len <= 0:
         return np.zeros(0, dtype=np.float32), target_sr, warnings
 
     mix = np.zeros(max_len, dtype=np.float32)
-    for dst_off, mono, gain in placed:
-        end_i = min(max_len, dst_off + int(mono.size))
-        mix[dst_off:end_i] += mono[: end_i - dst_off] * np.float32(gain)
+    for part in resampled_parts:
+        mix[: part.size] += part
     return mix, target_sr, warnings
 
 
@@ -1120,8 +1181,9 @@ def run_a3_inference(
     adj_pair_acc = np.zeros((n_beats - 1, 3), dtype=np.float64)
     pairwise_windows: list[tuple[int, int, Any, Any]] = []
 
+    t_infer = time.perf_counter()
     for ws, we in windows:
-        if (time.perf_counter() - t0) > float(timeout_sec):
+        if (time.perf_counter() - t_infer) > float(timeout_sec):
             return MLInferenceOutcome(
                 used=False,
                 status="fallback",

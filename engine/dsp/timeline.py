@@ -28,6 +28,20 @@ from engine.dsp.silence import _parse_wav_header
 CANONICAL_SR: int = 8000
 SOURCE_AUDIO_ONLY_WARNING: str = "Analysis uses source audio, not the complete DAW arrangement"
 
+_NP_CACHE: Any = False
+
+
+def _try_import_numpy() -> Any:
+    global _NP_CACHE
+    if _NP_CACHE is False:
+        try:
+            import numpy as np  # type: ignore
+
+            _NP_CACHE = np
+        except Exception:
+            _NP_CACHE = None
+    return _NP_CACHE
+
 
 @dataclass
 class AudioRegion:
@@ -319,6 +333,107 @@ def decode_downmix_resample_chunk(
         return [], False
     if len(chunk) != usable:
         chunk = chunk[:usable]
+
+    np = _try_import_numpy()
+    if np is not None and nch in (1, 2) and (afmt, bps) in ((3, 32), (3, 64), (1, 16), (1, 32), (1, 24)):
+        inv_pcm = 1.0
+        if afmt == 3 and bps == 32:
+            flat = np.frombuffer(chunk, dtype="<f4").astype(np.float32, copy=False)
+        elif afmt == 3 and bps == 64:
+            flat = np.frombuffer(chunk, dtype="<f8").astype(np.float32)
+        elif afmt == 1 and bps == 16:
+            flat = np.frombuffer(chunk, dtype="<i2").astype(np.float32)
+            inv_pcm = 1.0 / 32768.0
+        elif afmt == 1 and bps == 32:
+            flat = np.frombuffer(chunk, dtype="<i4").astype(np.float32)
+            inv_pcm = 1.0 / 2147483648.0
+        else:
+            b = np.frombuffer(chunk, dtype=np.uint8).reshape(-1, 3)
+            packed = np.zeros((b.shape[0], 4), dtype=np.uint8)
+            packed[:, 1:4] = b
+            flat = packed.view("<i4").ravel().astype(np.float32)
+            inv_pcm = 1.0 / 2147483648.0
+
+        if flat.size == 0:
+            return [], False
+        if float(np.max(np.abs(flat))) * inv_pcm < 1e-5:
+            return [], False
+
+        phase_cancelled = False
+        cur_sr = float(sr_in)
+        gain = 1.0
+
+        if nch == 1:
+            y = flat.astype(np.float64, copy=False)
+            gain = inv_pcm
+        else:
+            l_all = flat[0::2]
+            r_all = flat[1::2]
+            ls = l_all[::8] if l_all.size >= 8 else l_all
+            rs = r_all[::8] if r_all.size >= 8 else r_all
+            ms = ls.astype(np.float64) + rs.astype(np.float64)
+            ss = ls.astype(np.float64) - rs.astype(np.float64)
+            em = float(np.dot(ms, ms))
+            es = float(np.dot(ss, ss))
+            et = em + es
+            if et <= 1e-24:
+                return [], False
+            phase_cancelled = em < 0.25 * et
+            e_chosen = es if phase_cancelled else em
+            sc = math.sqrt(et / (4.0 * max(e_chosen, 1e-24))) * inv_pcm
+            if cur_sr >= 3.0 * sr_out and flat.size >= 16:
+                n4 = (flat.size // 4) * 4
+                f4 = flat[:n4]
+                if phase_cancelled:
+                    y = ((f4[0::4].astype(np.float64) - f4[1::4]) + (f4[2::4].astype(np.float64) - f4[3::4]))
+                else:
+                    y = ((f4[0::4].astype(np.float64) + f4[1::4]) + (f4[2::4].astype(np.float64) + f4[3::4]))
+                cur_sr *= 0.5
+                gain = sc * 0.5
+            else:
+                y = (l_all.astype(np.float64) - r_all) if phase_cancelled else (l_all.astype(np.float64) + r_all)
+                gain = sc
+
+        n_in = int(y.size)
+        n_out = target_n if target_n is not None else max(1, int(round(n_in * (sr_out / float(max(1.0, cur_sr))))))
+        while cur_sr >= 3.0 * sr_out and y.size >= 8:
+            n2 = (y.size - 1) // 2
+            if n2 < 4:
+                break
+            y = y[0 : 2 * n2 : 2] + 2.0 * y[1 : 2 * n2 : 2] + y[2 : 2 * n2 + 1 : 2]
+            gain *= 0.25
+            cur_sr *= 0.5
+
+        m = max(2, int(math.ceil(cur_sr / float(sr_out))))
+        total_taps = 3 * (m - 1)
+        if y.size >= m * 2:
+            pad_l = total_taps // 2
+            pad_r = total_taps - pad_l
+            yp = np.pad(y, (pad_l, pad_r), mode="edge")
+            for _ in range(3):
+                cs = np.concatenate(([0.0], np.cumsum(yp, dtype=np.float64)))
+                yp = cs[m:] - cs[:-m]
+            y = yp
+            gain /= float(m * m * m)
+
+        ny = int(y.size)
+        if ny <= 1:
+            val = float(y[0] * gain) if ny == 1 else 0.0
+            return [val] * n_out, phase_cancelled
+
+        ratio = cur_sr / float(sr_out)
+        step_i = int(round(ratio))
+        if abs(ratio - step_i) < 1e-6 and n_out > 1 and abs(ny - n_out * step_i) <= step_i:
+            sliced = y[::step_i][:n_out]
+            out_arr = sliced * gain
+            if out_arr.size < n_out:
+                pad_v = float(out_arr[-1]) if out_arr.size else 0.0
+                out_arr = np.concatenate((out_arr, np.full(n_out - out_arr.size, pad_v, dtype=np.float64)))
+            return out_arr.tolist(), phase_cancelled
+
+        xi = np.linspace(0.0, float(ny - 1), n_out, dtype=np.float64)
+        out_arr = np.interp(xi, np.arange(ny, dtype=np.float64), y) * gain
+        return out_arr.tolist(), phase_cancelled
 
     a: Any = None
     inv_pcm = 1.0

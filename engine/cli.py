@@ -396,6 +396,7 @@ def main():
                     ml_mode=str(req.get("ml_mode") or "off"),
                     ml_model_dir=req.get("ml_model_dir"),
                     allow_research_models=bool(req.get("allow_research_models", False)),
+                    progress_cb=_emit_progress,
                 )
             _emit_progress("done", 100, "Phân tích Gain-Staging hoàn tất!")
             _emit({"type": "result", "ok": True, "data": data})

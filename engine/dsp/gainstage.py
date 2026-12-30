@@ -3,7 +3,7 @@ from collections import deque
 import math
 import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from engine.core.classifier import classify_track
 from engine.dsp.beat_grid import (
@@ -107,6 +107,39 @@ def _k_weighting_coeffs(sr: float) -> tuple[tuple[float, float, float, float, fl
     return s1, s2
 
 
+_K_IR_FFT_CACHE: dict[int, Any] = {}
+
+
+def _k_weighting_ir_fft(
+    c1: tuple[float, float, float, float, float],
+    c2: tuple[float, float, float, float, float],
+    np: Any,
+    eff_sr: float,
+    n_fft: int = 4096,
+    ir_len: int = 1024,
+) -> Any:
+    key = int(round(eff_sr * 10.0))
+    cached = _K_IR_FFT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    b0_1, b1_1, b2_1, a1_1, a2_1 = c1
+    b0_2, b1_2, b2_2, a1_2, a2_2 = c2
+    h = np.zeros(ir_len, dtype=np.float64)
+    x1 = x2 = y1 = y2 = 0.0
+    for n in range(ir_len):
+        x = 1.0 if n == 0 else 0.0
+        w = b0_1 * x + x1
+        x1 = b1_1 * x - a1_1 * w + x2
+        x2 = b2_1 * x - a2_1 * w
+        y = b0_2 * w + y1
+        y1 = b1_2 * w - a1_2 * y + y2
+        y2 = b2_2 * w - a2_2 * y
+        h[n] = y
+    H_fft = np.fft.rfft(h, n=n_fft)
+    _K_IR_FFT_CACHE[key] = H_fft
+    return H_fft
+
+
 def _biquad_energy_100ms(
     wav_path: str,
     hop_sec: float = 0.10,
@@ -155,8 +188,165 @@ def _biquad_energy_100ms(
             block_peak: list[float] = []
             env_rms_db: list[float] = []
 
+            try:
+                import numpy as np  # type: ignore
+            except Exception:
+                np = None
+
+            def _apply_k_and_env(ch_dec_blk: list[list[float]], n_dec_blk: int) -> None:
+                if n_dec_blk == 0:
+                    block_k_energy.append(0.0)
+                    for _ in range(5):
+                        env_rms_db.append(-100.0)
+                    return
+                k_sum_all_ch = 0.0
+                for c in range(proc_ch):
+                    s_list = ch_dec_blk[c]
+                    x1 = z1_1[c]
+                    x2 = z2_1[c]
+                    y1 = z1_2[c]
+                    y2 = z2_2[c]
+                    c_sq = 0.0
+                    for x in s_list:
+                        w = b0_1 * x + x1
+                        x1 = b1_1 * x - a1_1 * w + x2
+                        x2 = b2_1 * x - a2_1 * w
+                        y = b0_2 * w + y1
+                        y1 = b1_2 * w - a1_2 * y + y2
+                        y2 = b2_2 * w - a2_2 * y
+                        c_sq += y * y
+                    z1_1[c] = x1
+                    z2_1[c] = x2
+                    z1_2[c] = y1
+                    z2_2[c] = y2
+                    k_sum_all_ch += c_sq / float(n_dec_blk)
+                block_k_energy.append(k_sum_all_ch)
+
+                s0 = ch_dec_blk[0]
+                for p0 in range(0, n_dec_blk, env_frames_per_dec):
+                    sub = s0[p0 : p0 + env_frames_per_dec]
+                    if not sub:
+                        continue
+                    sq = 0.0
+                    for v in sub:
+                        sq += v * v
+                    rms = math.sqrt(sq / len(sub))
+                    env_rms_db.append(20.0 * math.log10(max(rms, 1e-6)))
+
             f.seek(data_off)
             rem_bytes = data_sz
+
+            if np is not None and (afmt, bps) in ((3, 32), (3, 64), (1, 16), (1, 32), (1, 24)):
+                n_fft = 4096
+                ir_len = 1024
+                ov = ir_len - 1
+                blk_step = n_fft - ov
+                H_fft = _k_weighting_ir_fft(
+                    (b0_1, b1_1, b2_1, a1_1, a2_1),
+                    (b0_2, b1_2, b2_2, a1_2, a2_2),
+                    np,
+                    eff_sr,
+                    n_fft=n_fft,
+                    ir_len=ir_len,
+                )
+                tail = np.zeros((proc_ch, ov), dtype=np.float64)
+                blk_hops = 20
+                big_bytes = hop_bytes * blk_hops
+
+                while rem_bytes > 0:
+                    big_chunk = f.read(min(rem_bytes, big_bytes))
+                    if not big_chunk:
+                        break
+                    rem_bytes -= len(big_chunk)
+                    usable_big = len(big_chunk) - (len(big_chunk) % ba)
+                    if usable_big <= 0:
+                        break
+                    if len(big_chunk) != usable_big:
+                        big_chunk = big_chunk[:usable_big]
+                    if afmt == 3 and bps == 32:
+                        flat = np.frombuffer(big_chunk, dtype="<f4").astype(np.float32, copy=False)
+                    elif afmt == 3 and bps == 64:
+                        flat = np.frombuffer(big_chunk, dtype="<f8").astype(np.float32)
+                    elif afmt == 1 and bps == 16:
+                        flat = np.frombuffer(big_chunk, dtype="<i2").astype(np.float32) * np.float32(1.0 / 32768.0)
+                    elif afmt == 1 and bps == 32:
+                        flat = np.frombuffer(big_chunk, dtype="<i4").astype(np.float32) * np.float32(1.0 / 2147483648.0)
+                    else:
+                        b = np.frombuffer(big_chunk, dtype=np.uint8).reshape(-1, 3)
+                        packed = np.zeros((b.shape[0], 4), dtype=np.uint8)
+                        packed[:, 1:4] = b
+                        flat = packed.view("<i4").ravel().astype(np.float32) * np.float32(1.0 / 2147483648.0)
+
+                    n_fr = flat.size // nch
+                    if n_fr <= 0:
+                        continue
+                    arr = flat[: n_fr * nch].reshape(n_fr, nch)
+
+                    # Collect decimated per-hop slices while preserving exact hop alignment
+                    dec_parts: list[Any] = []
+                    hop_dec_counts: list[int] = []
+                    for h0 in range(0, n_fr, hop_frames):
+                        sub = arr[h0 : h0 + hop_frames]
+                        if sub.shape[0] == 0:
+                            continue
+                        block_peak.append(float(np.max(np.abs(sub))))
+                        d_sub = sub[::stride, :proc_ch]
+                        dec_parts.append(d_sub)
+                        hop_dec_counts.append(int(d_sub.shape[0]))
+
+                    if not dec_parts:
+                        continue
+                    dec_all = np.concatenate(dec_parts, axis=0).T.astype(np.float64, copy=False)  # (proc_ch, n_dec_total)
+                    n_dec_total = int(dec_all.shape[1])
+                    if n_dec_total <= 0:
+                        for _ in hop_dec_counts:
+                            block_k_energy.append(0.0)
+                            for _ in range(5):
+                                env_rms_db.append(-100.0)
+                        continue
+
+                    ext = np.concatenate((tail, dec_all), axis=1)
+                    y_k = np.empty((proc_ch, n_dec_total), dtype=np.float64)
+                    pos_x = 0
+                    while pos_x < n_dec_total:
+                        take = min(blk_step, n_dec_total - pos_x)
+                        win = ext[:, pos_x : pos_x + ov + take]
+                        if win.shape[1] < n_fft:
+                            pad_w = n_fft - win.shape[1]
+                            win = np.pad(win, ((0, 0), (0, pad_w)), mode="constant")
+                        conv = np.fft.irfft(np.fft.rfft(win, n=n_fft, axis=1) * H_fft[None, :], n=n_fft, axis=1)
+                        y_k[:, pos_x : pos_x + take] = conv[:, ov : ov + take]
+                        pos_x += take
+                    tail = ext[:, -ov:].copy()
+
+                    cur_d = 0
+                    for nd in hop_dec_counts:
+                        if nd <= 0:
+                            block_k_energy.append(0.0)
+                            for _ in range(5):
+                                env_rms_db.append(-100.0)
+                            continue
+                        yk_sub = y_k[:, cur_d : cur_d + nd]
+                        block_k_energy.append(float(np.sum(np.mean(yk_sub * yk_sub, axis=1))))
+                        d0 = dec_all[0, cur_d : cur_d + nd]
+                        for p0 in range(0, nd, env_frames_per_dec):
+                            s_env = d0[p0 : p0 + env_frames_per_dec]
+                            if s_env.size == 0:
+                                continue
+                            rms = math.sqrt(float(np.mean(s_env * s_env)))
+                            env_rms_db.append(20.0 * math.log10(max(rms, 1e-6)))
+                        cur_d += nd
+
+                return {
+                    "sr": sr,
+                    "channels": nch,
+                    "duration": duration,
+                    "hop_sec": hop_sec,
+                    "env_hop_sec": env_hop_sec,
+                    "block_k_energy": block_k_energy,
+                    "block_peak": block_peak,
+                    "env_rms_db": env_rms_db,
+                }
 
             while rem_bytes > 0:
                 chunk = f.read(min(rem_bytes, hop_bytes))
@@ -1001,6 +1191,7 @@ def analyze_project_gain_staging(
     ml_mode: str = "off",
     ml_model_dir: Optional[str] = None,
     allow_research_models: bool = False,
+    progress_cb: Optional[Callable[[str, int, str], None]] = None,
 ) -> dict[str, Any]:
     """Inspect any supported DAW project and compute its full Gain-Staging + Marker plan."""
     from engine.core.inspector import inspect_daw_project
@@ -1010,6 +1201,8 @@ def analyze_project_gain_staging(
     if mode_overrides is None:
         mode_overrides = {}
 
+    if progress_cb:
+        progress_cb("inspect", 15, "Đang đọc cấu trúc project & danh sách track...")
     insp = inspect_daw_project(in_path, group_vocals=True)
     bpm = float(insp.get("bpm") or 120.0)
     ts_str = str(insp.get("time_sig") or "4/4")
@@ -1097,6 +1290,8 @@ def analyze_project_gain_staging(
             tmap_hash = tempo_map_hash(tempo_map_obj)
         sections = _sections_from_override(sections_override, bpm, ts_num, ts_den, tempo_map=tempo_map_obj)
     else:
+        if progress_cb:
+            progress_cb("structure", 30, "Đang phân tích cấu trúc bài hát (DSP + Hybrid ML)...")
         st_cfg = StructureConfig(
             ml_mode=ml_mode if ml_mode in ("off", "shadow", "hybrid") else "off",
             ml_model_dir=ml_model_dir,
@@ -1159,7 +1354,12 @@ def analyze_project_gain_staging(
     scan_cache: dict[str, dict[str, Any]] = {}
     track_plans: list[dict[str, Any]] = []
     max_dur = 0.0
-    for t in tracks:
+    valid_tracks = [t for t in tracks if t.get("wav_path") and os.path.isfile(t.get("wav_path"))]
+    n_valid = max(1, len(valid_tracks))
+    for idx_t, t in enumerate(valid_tracks):
+        if progress_cb:
+            pct = 60 + int(35 * idx_t / n_valid)
+            progress_cb("measure", pct, f"Đang đo LUFS / Peak ({idx_t + 1}/{len(valid_tracks)}): {t['name']}")
         wp = t.get("wav_path")
         if not wp or not os.path.isfile(wp):
             continue
