@@ -6,7 +6,6 @@ interface WorkerEnv extends MailEnv {
   AUTH_USERS_JSON: string;
   MODEL_DEKS_JSON: string;
   ISSUER_ED25519_PKCS8_B64: string;
-  ADMIN_API_TOKEN: string;
   GMAIL_SMTP_USER: string;
 }
 
@@ -17,11 +16,13 @@ interface UserRecord {
 }
 
 interface OtpChallenge {
-  otp_hash: string;
+  otp_mac: string;
   email: string;
   attempts: number;
   device_label: string;
 }
+
+const OTP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function jsonResp(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -33,12 +34,30 @@ function jsonResp(status: number, body: unknown): Response {
   });
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
+async function hmacSha256Hex(keyText: string, dataText: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(keyText),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(dataText));
+  return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+function generateOtp16(): { raw: string; formatted: string } {
+  const rand = new Uint8Array(16);
+  crypto.getRandomValues(rand);
+  let raw = "";
+  for (let i = 0; i < 16; i++) {
+    raw += OTP_ALPHABET[rand[i] & 31];
+  }
+  const formatted = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`;
+  return { raw, formatted };
 }
 
 function maskEmail(email: string): string {
@@ -48,7 +67,7 @@ function maskEmail(email: string): string {
   return `${head}***@${dom}`;
 }
 
-async function loadUsers(env: WorkerEnv): Promise<Record<string, UserRecord>> {
+function loadServerUsers(env: WorkerEnv): Record<string, UserRecord> {
   const base: Record<string, UserRecord> = {};
   try {
     const parsed = JSON.parse(env.AUTH_USERS_JSON || "{}");
@@ -57,17 +76,6 @@ async function loadUsers(env: WorkerEnv): Promise<Record<string, UserRecord>> {
     }
   } catch {
     // ignore malformed static secret
-  }
-  const dynRaw = await env.AUTH_KV.get("users:dynamic");
-  if (dynRaw) {
-    try {
-      const dyn = JSON.parse(dynRaw);
-      for (const [k, v] of Object.entries(dyn)) {
-        base[k.trim().toLowerCase()] = v as UserRecord;
-      }
-    } catch {
-      // ignore malformed dynamic KV record
-    }
   }
   return base;
 }
@@ -140,7 +148,7 @@ export default {
       return jsonResp(200, {
         ok: true,
         service: "porgan-vault-auth",
-        version: "1.0.0",
+        version: "1.1.0",
         mail_configured: provider !== null,
         mail_provider: provider,
       });
@@ -155,53 +163,58 @@ export default {
       }
 
       const email = String(body.email || "").trim().toLowerCase();
-      const personalKey = String(body.personal_key || "").trim();
       const totpCode = String(body.totp_code || "").trim();
       const deviceLabel = String(body.device_label || "Porgan Desktop").slice(0, 64);
       const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
 
-      if (!email || !personalKey || !totpCode) {
-        return jsonResp(400, { error: "MISSING_FIELDS", message: "Vui lòng nhập đủ Gmail, Personal Key và mã Google Authenticator." });
+      if (!email || !totpCode) {
+        return jsonResp(400, {
+          error: "MISSING_FIELDS",
+          message: "Vui lòng nhập đủ Email và mã Google Authenticator (6 chữ số).",
+        });
       }
 
       const allowedIp = await checkRateLimit(env.AUTH_KV, `rl:ip:${clientIp}`, 10, 600);
       const allowedEmail = await checkRateLimit(env.AUTH_KV, `rl:email:${email}`, 5, 600);
       if (!allowedIp || !allowedEmail) {
-        return jsonResp(429, { error: "RATE_LIMITED", message: "Quá nhiều yêu cầu OTP. Vui lòng thử lại sau vài phút." });
+        return jsonResp(429, {
+          error: "RATE_LIMITED",
+          message: "Quá nhiều yêu cầu xác minh. Vui lòng thử lại sau vài phút.",
+        });
       }
 
-      const users = await loadUsers(env);
+      const users = loadServerUsers(env);
       const user = users[email];
-      if (!user || !user.active) {
-        return jsonResp(401, { error: "UNAUTHORIZED_EMAIL", message: "Gmail chưa được cấp quyền hoặc đã bị thu hồi." });
-      }
-
-      const keyHash = await sha256Hex(personalKey);
-      if (!timingSafeEqualAscii(keyHash, String(user.personal_key_hash || "").toLowerCase())) {
-        return jsonResp(401, { error: "INVALID_PERSONAL_KEY", message: "Personal Key không khớp với Gmail này." });
+      if (!user || !user.active || !user.personal_key_hash) {
+        return jsonResp(401, {
+          error: "UNAUTHORIZED_EMAIL",
+          message: "Email chưa được cấp quyền hoặc Personal Key chưa cấu hình trên server.",
+        });
       }
 
       const totpRes = await verifyTotp(user.totp_secret_b32, totpCode, 1);
       if (!totpRes.valid || totpRes.matchedStep === null) {
-        return jsonResp(401, { error: "INVALID_TOTP", message: "Mã Google Authenticator không đúng hoặc đã hết hạn." });
+        return jsonResp(401, {
+          error: "INVALID_TOTP",
+          message: "Mã Google Authenticator không đúng hoặc đã hết hạn.",
+        });
       }
 
       const replayKey = `totp_used:${email}:${totpRes.matchedStep}`;
       if (await env.AUTH_KV.get(replayKey)) {
-        return jsonResp(401, { error: "TOTP_REPLAYED", message: "Mã Google Authenticator này vừa được sử dụng. Hãy đợi mã 30s mới." });
+        return jsonResp(401, {
+          error: "TOTP_REPLAYED",
+          message: "Mã Google Authenticator này vừa được sử dụng. Hãy đợi mã 30s mới.",
+        });
       }
       await env.AUTH_KV.put(replayKey, "1", { expirationTtl: 90 });
 
-      const randBytes = new Uint8Array(4);
-      crypto.getRandomValues(randBytes);
-      const otpNum =
-        ((randBytes[0] << 24) | (randBytes[1] << 16) | (randBytes[2] << 8) | randBytes[3]) >>> 0;
-      const otpCode = String(otpNum % 1_000_000).padStart(6, "0");
+      const { raw: otpRaw, formatted: otpFormatted } = generateOtp16();
       const challengeId = crypto.randomUUID();
-      const otpHash = await sha256Hex(otpCode);
+      const otpMac = await hmacSha256Hex(String(user.personal_key_hash).toLowerCase(), otpRaw);
 
       try {
-        await sendOtpEmail(env, email, otpCode, deviceLabel);
+        await sendOtpEmail(env, email, otpFormatted, deviceLabel);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(JSON.stringify({ message: "otp send failed", error: msg }));
@@ -215,7 +228,7 @@ export default {
       }
 
       const challenge: OtpChallenge = {
-        otp_hash: otpHash,
+        otp_mac: otpMac,
         email,
         attempts: 0,
         device_label: deviceLabel,
@@ -227,6 +240,7 @@ export default {
         challenge_id: challengeId,
         expires_in: 300,
         masked_email: maskEmail(email),
+        otp_length: 16,
       });
     }
 
@@ -240,11 +254,20 @@ export default {
 
       const challengeId = String(body.challenge_id || "").trim();
       const email = String(body.email || "").trim().toLowerCase();
-      const otp = String(body.otp || "").trim();
+      const cleanOtp = String(body.otp || "").replace(/[\s-]+/g, "").toUpperCase();
       const deviceId = String(body.device_id || "").trim();
 
-      if (!challengeId || !email || !/^\d{6}$/.test(otp) || !deviceId) {
-        return jsonResp(400, { error: "MISSING_FIELDS", message: "Thiếu challenge_id, Gmail, OTP hoặc device_id." });
+      if (!challengeId || !email || !/^[A-Z2-9]{16}$/.test(cleanOtp) || !deviceId) {
+        return jsonResp(400, {
+          error: "MISSING_FIELDS",
+          message: "Thiếu thông tin hoặc mã OTP không đủ 16 ký tự hợp lệ.",
+        });
+      }
+
+      const users = loadServerUsers(env);
+      const user = users[email];
+      if (!user || !user.active || !user.personal_key_hash) {
+        return jsonResp(401, { error: "UNAUTHORIZED_EMAIL", message: "Email không hợp lệ trên server." });
       }
 
       const kvKey = `otp:${challengeId}`;
@@ -258,8 +281,8 @@ export default {
         return jsonResp(401, { error: "OTP_EMAIL_MISMATCH", message: "Email không khớp với phiên OTP." });
       }
 
-      const otpHash = await sha256Hex(otp);
-      if (!timingSafeEqualAscii(otpHash, challenge.otp_hash)) {
+      const expectedMac = await hmacSha256Hex(String(user.personal_key_hash).toLowerCase(), cleanOtp);
+      if (!timingSafeEqualAscii(expectedMac, challenge.otp_mac)) {
         const nextAttempts = challenge.attempts + 1;
         if (nextAttempts >= 5) {
           await env.AUTH_KV.delete(kvKey);
@@ -289,53 +312,6 @@ export default {
         license_payload: licensePayload,
         signature_b64: signatureB64,
       });
-    }
-
-    if (method === "POST" && path === "/admin/users") {
-      const auth = request.headers.get("Authorization") || "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-      if (!token || !timingSafeEqualAscii(token, env.ADMIN_API_TOKEN || "")) {
-        return jsonResp(401, { error: "UNAUTHORIZED_ADMIN", message: "Invalid Admin API token." });
-      }
-
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return jsonResp(400, { error: "BAD_JSON", message: "Invalid JSON body." });
-      }
-
-      const action = String(body.action || "upsert").trim().toLowerCase();
-      const email = String(body.email || "").trim().toLowerCase();
-      if (!email || !email.includes("@")) {
-        return jsonResp(400, { error: "INVALID_EMAIL", message: "Invalid email." });
-      }
-
-      const dynRaw = await env.AUTH_KV.get("users:dynamic");
-      const dyn: Record<string, UserRecord> = dynRaw ? JSON.parse(dynRaw) : {};
-
-      if (action === "revoke") {
-        if (dyn[email]) {
-          dyn[email].active = false;
-        } else {
-          dyn[email] = { personal_key_hash: "", totp_secret_b32: "", active: false };
-        }
-        await env.AUTH_KV.put("users:dynamic", JSON.stringify(dyn));
-        return jsonResp(200, { ok: true, email, active: false });
-      }
-
-      const keyHash = String(body.personal_key_hash || "").trim().toLowerCase();
-      const totpB32 = String(body.totp_secret_b32 || "").trim().toUpperCase();
-      if (!keyHash || !totpB32) {
-        return jsonResp(400, { error: "MISSING_FIELDS", message: "personal_key_hash and totp_secret_b32 are required." });
-      }
-      dyn[email] = {
-        personal_key_hash: keyHash,
-        totp_secret_b32: totpB32,
-        active: true,
-      };
-      await env.AUTH_KV.put("users:dynamic", JSON.stringify(dyn));
-      return jsonResp(200, { ok: true, email, active: true });
     }
 
     return jsonResp(404, { error: "NOT_FOUND", message: "Route not found." });

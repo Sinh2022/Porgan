@@ -184,10 +184,11 @@ export const SETTINGS_SEARCH_INDEX: SearchableSettingItem[] = [
   {
     id: "useHybridMlStructure",
     category: "tempo",
-    label: "Use Hybrid ML (v0.4.0) for song structure",
+    label: "Hybrid ML",
     key: "useHybridMlStructure",
-    description: "Combine ONNX v0.4.0 structure model with DSP (automatic DSP fallback if disabled or unavailable).",
-    keywords: ["ml", "ai", "hybrid", "onnx", "structure", "marker", "model"],
+    description:
+      "Trained with a Multi-Level CNN + Transformer neural network (M-Level SSL + Hybrid A3) to improve song structure segmentation accuracy.",
+    keywords: ["ml", "ai", "hybrid", "onnx", "structure", "marker", "segmentation", "transformer", "cnn"],
   },
   {
     id: "gainstageBasic",

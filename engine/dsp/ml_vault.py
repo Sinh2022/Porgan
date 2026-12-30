@@ -453,7 +453,6 @@ def worker_health(worker_url: Optional[str] = None) -> dict[str, Any]:
 
 def worker_request_otp(
     email: str,
-    personal_key: str,
     totp_code: str,
     *,
     device_label: str = "",
@@ -462,9 +461,7 @@ def worker_request_otp(
     base = (worker_url or get_auth_worker_url()).rstrip("/")
     clean_email = email.strip().lower()
     if not clean_email or "@" not in clean_email:
-        raise VaultError("INVALID_EMAIL", "Vui lòng nhập địa chỉ Gmail hợp lệ.")
-    if not personal_key.strip():
-        raise VaultError("INVALID_PERSONAL_KEY", "Vui lòng nhập Personal Key.")
+        raise VaultError("INVALID_EMAIL", "Vui lòng nhập địa chỉ Email hợp lệ.")
     clean_totp = "".join(ch for ch in totp_code.strip() if ch.isdigit())
     if len(clean_totp) != 6:
         raise VaultError("INVALID_TOTP", "Mã Google Authenticator phải gồm đúng 6 chữ số.")
@@ -473,7 +470,6 @@ def worker_request_otp(
         f"{base}/auth/request-otp",
         {
             "email": clean_email,
-            "personal_key": personal_key.strip(),
             "totp_code": clean_totp,
             "device_label": (device_label or socket.gethostname())[:64],
         },
@@ -488,13 +484,15 @@ def worker_verify_otp(
     worker_url: Optional[str] = None,
     pubkey_b64: Optional[str] = None,
 ) -> dict[str, Any]:
+    import re
+
     base = (worker_url or get_auth_worker_url()).rstrip("/")
     clean_email = email.strip().lower()
-    clean_otp = "".join(ch for ch in otp.strip() if ch.isdigit())
+    clean_otp = re.sub(r"[\s-]+", "", otp.strip()).upper()
     if not challenge_id.strip():
-        raise VaultError("INVALID_CHALLENGE", "Thiếu challenge_id. Hãy bấm gửi mã OTP trước.")
-    if len(clean_otp) != 6:
-        raise VaultError("INVALID_OTP", "Mã OTP Gmail phải gồm đúng 6 chữ số.")
+        raise VaultError("INVALID_CHALLENGE", "Thiếu challenge_id. Hãy bấm Submit để nhận mã OTP trước.")
+    if len(clean_otp) != 16 or not clean_otp.isalnum():
+        raise VaultError("INVALID_OTP", "Mã OTP Email phải gồm đúng 16 ký tự chữ/số.")
     res = _http_json(
         "POST",
         f"{base}/auth/verify-otp",
@@ -510,45 +508,6 @@ def worker_verify_otp(
     if not isinstance(payload, dict) or not sig:
         raise VaultError("INVALID_SERVER_RESPONSE", "Auth server returned an incomplete license payload.")
     return save_activated_license(payload, sig, pubkey_b64=pubkey_b64)
-
-
-def worker_admin_add_email(
-    admin_token: str,
-    email: str,
-    *,
-    worker_url: Optional[str] = None,
-) -> dict[str, Any]:
-    base = (worker_url or get_auth_worker_url()).rstrip("/")
-    clean_email = email.strip().lower()
-    if not admin_token.strip():
-        raise VaultError("INVALID_ADMIN_TOKEN", "Vui lòng nhập Admin Token.")
-    if not clean_email or "@" not in clean_email:
-        raise VaultError("INVALID_EMAIL", "Địa chỉ Gmail mới không hợp lệ.")
-
-    personal_key = f"PORGAN-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}"
-    personal_key_hash = hashlib.sha256(personal_key.encode("utf-8")).hexdigest()
-    totp_secret_b32 = base64.b32encode(os.urandom(20)).decode("ascii").rstrip("=")
-    otpauth_uri = build_otpauth_uri(clean_email, totp_secret_b32)
-    qr_svg = render_qr_svg(otpauth_uri)
-
-    _http_json(
-        "POST",
-        f"{base}/admin/users",
-        {
-            "action": "upsert",
-            "email": clean_email,
-            "personal_key_hash": personal_key_hash,
-            "totp_secret_b32": totp_secret_b32,
-        },
-        headers={"Authorization": f"Bearer {admin_token.strip()}"},
-    )
-    return {
-        "email": clean_email,
-        "personal_key": personal_key,
-        "totp_secret_b32": totp_secret_b32,
-        "otpauth_uri": otpauth_uri,
-        "qr_svg": qr_svg,
-    }
 
 
 # ---------------------------------------------------------------------------

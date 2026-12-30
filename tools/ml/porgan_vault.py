@@ -29,7 +29,6 @@ from engine.dsp.ml_vault import (  # noqa: E402
     export_encrypted_backup,
     generate_totp_code,
     import_encrypted_backup,
-    worker_admin_add_email,
 )
 
 
@@ -226,22 +225,7 @@ def cmd_add_email(args: argparse.Namespace) -> None:
     admin_path = private_dir / "vault_admin_secrets.json"
     admin_secrets = json.loads(admin_path.read_text(encoding="utf-8"))
     clean = args.email.strip().lower()
-
-    if args.sync_worker:
-        res = worker_admin_add_email(
-            admin_secrets["admin_api_token"],
-            clean,
-            worker_url=admin_secrets["worker_url"],
-        )
-        rec = {
-            "email": res["email"],
-            "personal_key": res["personal_key"],
-            "personal_key_hash": hashlib.sha256(res["personal_key"].encode("utf-8")).hexdigest(),
-            "totp_secret_b32": res["totp_secret_b32"],
-            "otpauth_uri": res["otpauth_uri"],
-        }
-    else:
-        rec = _new_user_record(clean)
+    rec = _new_user_record(clean)
 
     admin_secrets["users"] = [u for u in admin_secrets["users"] if u["email"] != clean]
     admin_secrets["users"].append(rec)
@@ -252,7 +236,7 @@ def cmd_add_email(args: argparse.Namespace) -> None:
                 "ok": True,
                 "email": clean,
                 "qr_png": str(private_dir / f"qr_{_safe_email_slug(clean)}.png"),
-                "synced_worker": bool(args.sync_worker),
+                "note": "Push updated AUTH_USERS_JSON from worker_secrets.json via Cloudflare server-side secrets.",
             },
             indent=2,
         )
@@ -318,7 +302,6 @@ def main() -> None:
     p_add = sub.add_parser("add-email")
     p_add.add_argument("--private-dir", required=True)
     p_add.add_argument("--email", required=True)
-    p_add.add_argument("--sync-worker", action="store_true")
     p_add.set_defaults(func=cmd_add_email)
 
     p_bak = sub.add_parser("backup")

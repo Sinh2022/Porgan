@@ -134,9 +134,10 @@ export async function sendOtpEmail(
 
   const subject = `[Porgan] Ma OTP kich hoat Hybrid ML: ${otpCode}`;
   const textBody = [
-    `Ma xac minh OTP cua ban la: ${otpCode}`,
+    `Ma xac minh OTP (16 ky tu) cua ban la: ${otpCode}`,
     `Thiet bi yeu cau: ${deviceLabel || "Porgan Desktop"}`,
-    `Ma co hieu luc trong 5 phut. Khong chia se ma nay cho bat ky ai.`,
+    `Ma co hieu luc trong 5 phut. Nhap ma nay vao cua so xac minh trong Porgan de bat Hybrid ML.`,
+    `Khong chia se ma nay cho bat ky ai.`,
   ].join("\n\n");
 
   if (provider === "gmail_smtp") {

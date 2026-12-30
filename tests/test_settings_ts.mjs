@@ -72,10 +72,10 @@ try {
   };
   const m = mig.migrateSettings(legacyRaw, "C:\\Projects");
   assert.equal(m.settings.schemaVersion, 9);
-  assert.equal(m.settings.useHybridMlStructure, true);
+  assert.equal(m.settings.useHybridMlStructure, false);
   assert.equal(
-    mig.migrateSettings({ useHybridMlStructure: false }, "C:\\Projects").settings.useHybridMlStructure,
-    false
+    mig.migrateSettings({ useHybridMlStructure: true }, "C:\\Projects").settings.useHybridMlStructure,
+    true
   );
   assert.equal(m.settings.onboardingCompleted, true);
   assert.equal(mig.migrateSettings(null, "C:\\Projects").settings.onboardingCompleted, false);
@@ -120,7 +120,7 @@ try {
     colorChildren: false,
     groupVocals: false,
     detectMarkers: false,
-    useHybridMlStructure: false,
+    useHybridMlStructure: true,
     mtTargetDaws: ["ableton"],
     overwriteExisting: true,
     recent: legacyRaw.recent,
@@ -141,7 +141,7 @@ try {
 
   const afterTempoReset = defs.resetCategorySettings(modified, "tempo", "C:\\Default");
   assert.equal(afterTempoReset.detectMarkers, true);
-  assert.equal(afterTempoReset.useHybridMlStructure, true);
+  assert.equal(afterTempoReset.useHybridMlStructure, false);
   assert.equal(afterTempoReset.colorChildren, false, "Tempo reset must not mutate colorChildren");
   assert.equal(afterTempoReset.quickRunOnDrop, true, "Tempo reset must not mutate quickRunOnDrop");
 

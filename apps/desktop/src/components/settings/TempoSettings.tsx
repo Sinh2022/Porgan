@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { SONG_STRUCTURE_LABELS } from "../../settings/settingsDefaults";
 import { VaultLicensePanel } from "./VaultLicensePanel";
 import { validateBpmOverride } from "../../settings/settingsValidation";
@@ -25,6 +25,7 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
   onOpenGainStageWorkspace,
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
+  const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const s = settings.silence;
   const bpmCheck = validateBpmOverride(s.bpm_override);
 
@@ -128,20 +129,26 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
         />
         <ToggleSettingRow
           id="useHybridMlStructure"
-          label={isVi ? "Dùng AI Hybrid ML (v0.4.0) cho cấu trúc bài hát" : "Use Hybrid ML (v0.4.0) for song structure"}
+          label="Hybrid ML"
           description={
             isVi
-              ? "Kết hợp model ONNX v0.4.0 cục bộ với DSP để tăng độ chính xác nhận diện đoạn & Marker (tự động fallback về DSP nếu tắt hoặc lỗi)."
-              : "Combines the bundled ONNX v0.4.0 model with DSP to improve section & marker accuracy (automatically falls back to DSP if disabled or unavailable)."
+              ? "Được huấn luyện bằng mạng nơ-ron Multi-Level CNN + Transformer (M-Level SSL + Hybrid A3) nhằm tăng độ chính xác phân đoạn cấu trúc bài hát (segmentation)."
+              : "Trained with a Multi-Level CNN + Transformer neural network (M-Level SSL + Hybrid A3) to improve song structure segmentation accuracy."
           }
-          checked={settings.useHybridMlStructure}
+          checked={vaultUnlocked && settings.useHybridMlStructure}
+          disabled={!vaultUnlocked}
           highlighted={highlightedId === "useHybridMlStructure"}
           onChange={(v) => onUpdateSettings({ useHybridMlStructure: v })}
         />
         <div className="st-marker-labels-line">
           {SONG_STRUCTURE_LABELS.join(" · ")}
         </div>
-        <VaultLicensePanel isVi={isVi} />
+        <VaultLicensePanel
+          isVi={isVi}
+          onVaultStatusChange={setVaultUnlocked}
+          onActivated={() => onUpdateSettings({ useHybridMlStructure: true })}
+          onLocked={() => onUpdateSettings({ useHybridMlStructure: false })}
+        />
         <div style={{ marginTop: 10 }}>
           <button type="button" className="win-btn" onClick={onOpenGainStageWorkspace}>
             {isVi ? "Mở trình chỉnh sửa Marker theo Project →" : "Open Gain-Staging Marker Timeline →"}

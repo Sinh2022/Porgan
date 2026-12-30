@@ -227,11 +227,6 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
               onChange={(v) => onUpdateSettings({ detectMarkers: v }, { immediate: true })}
             />
             <QuickToggleRow
-              label={isVi ? "Dùng AI Hybrid ML (v0.4.0) cho cấu trúc" : "Use Hybrid ML (v0.4.0) for structure"}
-              checked={settings.useHybridMlStructure}
-              onChange={(v) => onUpdateSettings({ useHybridMlStructure: v }, { immediate: true })}
-            />
-            <QuickToggleRow
               label={isVi ? "Gom Vocal vào VOCAL BUS" : "Group Vocals into VOCAL BUS"}
               checked={settings.groupVocals}
               onChange={(v) => onUpdateSettings({ groupVocals: v }, { immediate: true })}

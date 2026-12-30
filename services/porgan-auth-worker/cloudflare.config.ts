@@ -17,7 +17,6 @@ export default defineConfig({
       AUTH_USERS_JSON: bindings.secret(),
       MODEL_DEKS_JSON: bindings.secret(),
       ISSUER_ED25519_PKCS8_B64: bindings.secret(),
-      ADMIN_API_TOKEN: bindings.secret(),
       GMAIL_SMTP_USER: bindings.secret(),
     },
   },

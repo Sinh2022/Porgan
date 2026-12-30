@@ -176,7 +176,7 @@ export function createDefaultSettings(defaultOutDir = ""): AppSettings {
     groupVocals: true,
     overwriteExisting: false,
     detectMarkers: true,
-    useHybridMlStructure: true,
+    useHybridMlStructure: false,
     mtOutDir: defaultOutDir,
     mtCreateSubfolder: true,
     mtCopyAudio: false,
