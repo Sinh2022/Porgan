@@ -1,5 +1,6 @@
 import React from "react";
 import { SONG_STRUCTURE_LABELS } from "../../settings/settingsDefaults";
+import { VaultLicensePanel } from "./VaultLicensePanel";
 import { validateBpmOverride } from "../../settings/settingsValidation";
 import { AppSettings, SilenceConfigState } from "../../types";
 import { HelpTooltip, SettingRow, ToggleSettingRow } from "./SettingRow";
@@ -140,6 +141,7 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
         <div className="st-marker-labels-line">
           {SONG_STRUCTURE_LABELS.join(" · ")}
         </div>
+        <VaultLicensePanel isVi={isVi} />
         <div style={{ marginTop: 10 }}>
           <button type="button" className="win-btn" onClick={onOpenGainStageWorkspace}>
             {isVi ? "Mở trình chỉnh sửa Marker theo Project →" : "Open Gain-Staging Marker Timeline →"}

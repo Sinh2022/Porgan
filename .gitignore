@@ -48,3 +48,13 @@ data_cache/
 artifacts/models/porgan_structure_ml/**/model.safetensors
 artifacts/models/porgan_structure_ml/research/**/*.onnx
 artifacts/reports/ia_metadata_cache/
+
+# Porgan Vault & Cloudflare Worker build/secrets (never commit secrets or backups)
+services/porgan-auth-worker/node_modules/
+services/porgan-auth-worker/.cloudflare/
+services/porgan-auth-worker/dist/
+*.porgan-vault
+worker_secrets.json
+vault_admin_secrets.json
+credentials_sheet.txt
+*.dpapi

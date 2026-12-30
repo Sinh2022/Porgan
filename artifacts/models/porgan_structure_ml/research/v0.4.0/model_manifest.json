@@ -145,5 +145,8 @@
     2026
   ],
   "best_val_seed": 42,
-  "license_tier": "research_only"
+  "license_tier": "research_only",
+  "encrypted_model_file": "model.onnx.enc",
+  "encrypted_model_sha256": "c13cba8067a188e432368d62f53478b501030e96c410755a36483c96cdd8b055",
+  "vault_format": "PGMV1"
 }

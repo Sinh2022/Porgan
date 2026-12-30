@@ -134,6 +134,13 @@ def main():
             "organize",
             "create-multitrack",
             "list-templates",
+            "vault-status",
+            "vault-request-otp",
+            "vault-verify-otp",
+            "vault-deactivate",
+            "vault-export-backup",
+            "vault-import-backup",
+            "vault-add-email",
         ],
     )
     parser.add_argument("--request", default=None)
@@ -488,6 +495,135 @@ def main():
                     template_paths=req.get("template_paths"),
                 )
             _emit_progress("done", 100, "Tạo Project hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "vault-status":
+            from pathlib import Path
+            from engine.dsp.ml_structure import resolve_default_model_dir
+            from engine.dsp.ml_vault import (
+                get_auth_worker_url,
+                get_device_id,
+                load_activated_license,
+                worker_health,
+            )
+
+            lic, lock_reason = load_activated_license()
+            mdir = resolve_default_model_dir(allow_research_models=True)
+            is_enc = bool(mdir and (Path(mdir) / "model.onnx.enc").is_file())
+            health = None
+            if req.get("check_worker"):
+                try:
+                    health = worker_health()
+                except Exception as exc:
+                    health = {"ok": False, "error": str(exc)}
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {
+                        "unlocked": lic is not None,
+                        "email": (lic or {}).get("email"),
+                        "expires_at": (lic or {}).get("expires_at"),
+                        "models": (lic or {}).get("models") or [],
+                        "device_id": get_device_id(),
+                        "lock_reason": lock_reason,
+                        "model_dir": mdir,
+                        "is_encrypted_model": is_enc,
+                        "worker_url": get_auth_worker_url(),
+                        "worker_health": health,
+                    },
+                }
+            )
+            return
+
+        if args.command == "vault-request-otp":
+            from engine.dsp.ml_vault import worker_request_otp
+
+            res = worker_request_otp(
+                email=str(req.get("email") or ""),
+                personal_key=str(req.get("personal_key") or ""),
+                totp_code=str(req.get("totp_code") or ""),
+                device_label=str(req.get("device_label") or ""),
+                worker_url=req.get("worker_url"),
+            )
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "vault-verify-otp":
+            from engine.dsp.ml_structure import clear_model_cache, resolve_default_model_dir, validate_and_load_artifact_bundle
+            from engine.dsp.ml_vault import worker_verify_otp
+
+            lic_info = worker_verify_otp(
+                challenge_id=str(req.get("challenge_id") or ""),
+                email=str(req.get("email") or ""),
+                otp=str(req.get("otp") or ""),
+                worker_url=req.get("worker_url"),
+            )
+            clear_model_cache()
+            mdir = resolve_default_model_dir(allow_research_models=True)
+            bundle, ferr, _ = validate_and_load_artifact_bundle(mdir or "", allow_research_models=True)
+            if bundle is None:
+                raise RuntimeError(f"Đã lưu license nhưng không nạp được model vào RAM ({ferr}).")
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {
+                        "unlocked": True,
+                        **lic_info,
+                        "model_version": bundle.model_version,
+                    },
+                }
+            )
+            return
+
+        if args.command == "vault-deactivate":
+            from engine.dsp.ml_structure import clear_model_cache
+            from engine.dsp.ml_vault import clear_activated_license
+
+            removed = clear_activated_license()
+            clear_model_cache()
+            _emit({"type": "result", "ok": True, "data": {"removed": removed, "unlocked": False}})
+            return
+
+        if args.command == "vault-export-backup":
+            from pathlib import Path
+            from engine.dsp.ml_structure import resolve_default_model_dir
+            from engine.dsp.ml_vault import export_encrypted_backup
+
+            mdir = req.get("model_dir") or resolve_default_model_dir(allow_research_models=True)
+            if not mdir or not Path(mdir).is_dir():
+                raise FileNotFoundError("Không tìm thấy thư mục model để backup.")
+            entries = [("model_bundle", str(p)) for p in sorted(Path(mdir).iterdir()) if p.is_file() and p.name != "model.onnx"]
+            res = export_encrypted_backup(
+                str(req["out_path"]),
+                str(req["passphrase"]),
+                entries,
+            )
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "vault-import-backup":
+            from engine.dsp.ml_vault import import_encrypted_backup
+
+            res = import_encrypted_backup(
+                str(req["in_path"]),
+                str(req["passphrase"]),
+                dest_dir=req.get("dest_dir"),
+                install_as_model=bool(req.get("install_as_model", True)),
+            )
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "vault-add-email":
+            from engine.dsp.ml_vault import worker_admin_add_email
+
+            res = worker_admin_add_email(
+                admin_token=str(req.get("admin_token") or ""),
+                email=str(req.get("email") or ""),
+                worker_url=req.get("worker_url"),
+            )
             _emit({"type": "result", "ok": True, "data": res})
             return
 

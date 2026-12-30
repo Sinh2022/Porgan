@@ -321,18 +321,25 @@ def resolve_default_model_dir(allow_research_models: bool = False) -> Optional[s
     Never selects research_only models unless allow_research_models=True.
     """
     from engine.core.resources import resource_path
+    from engine.dsp.ml_vault import get_user_models_dir
 
-    base = Path(resource_path(os.path.join("artifacts", "models", "porgan_structure_ml")))
     lanes = ["commercial_candidate"]
     if allow_research_models:
         lanes.append("research")
-    for lane in lanes:
-        lane_dir = base / lane
-        if not lane_dir.is_dir():
+    roots = [
+        get_user_models_dir(),
+        Path(resource_path(os.path.join("artifacts", "models", "porgan_structure_ml"))),
+    ]
+    for base in roots:
+        if not base.is_dir():
             continue
-        versions = sorted([p for p in lane_dir.iterdir() if p.is_dir() and (p / "model_manifest.json").is_file()], reverse=True)
-        if versions:
-            return str(versions[0])
+        for lane in lanes:
+            lane_dir = base / lane
+            if not lane_dir.is_dir():
+                continue
+            versions = sorted([p for p in lane_dir.iterdir() if p.is_dir() and (p / "model_manifest.json").is_file()], reverse=True)
+            if versions:
+                return str(versions[0])
     return None
 
 
@@ -346,10 +353,12 @@ def validate_and_load_artifact_bundle(
     *,
     allow_research_models: bool = False,
     require_calibration: bool = False,
+    dek_override: Optional[bytes] = None,
 ) -> tuple[Optional[_LoadedModelBundle], Optional[str], list[str]]:
     """
     Strictly validate Section 3.4 artifact contract, SHA256 checksums, license tier,
     feature config, explicit label map, calibration digest, and ONNX graph I/O schema.
+    Supports AES-256-GCM encrypted `model.onnx.enc` decrypted strictly in RAM.
     Returns (bundle, fallback_reason, warnings).
     """
     warnings: list[str] = []
@@ -359,10 +368,15 @@ def validate_and_load_artifact_bundle(
     if not mdir.is_dir():
         return None, "MODEL_NOT_FOUND", [f"ML model directory not found: {mdir}"]
 
-    missing = [fn for fn in REQUIRED_ARTIFACT_FILES if not (mdir / fn).is_file()]
+    is_encrypted = (mdir / "model.onnx.enc").is_file()
+    model_filename = "model.onnx.enc" if is_encrypted else "model.onnx"
+    req_files = tuple(model_filename if fn == "model.onnx" else fn for fn in REQUIRED_ARTIFACT_FILES)
+    chk_files = tuple(model_filename if fn == "model.onnx" else fn for fn in CHECKSUM_VERIFIED_FILES)
+
+    missing = [fn for fn in req_files if not (mdir / fn).is_file()]
     if missing:
-        if "model.onnx" in missing:
-            return None, "MODEL_NOT_FOUND", [f"Missing model.onnx in {mdir}"]
+        if model_filename in missing:
+            return None, "MODEL_NOT_FOUND", [f"Missing {model_filename} in {mdir}"]
         return None, "MANIFEST_INCOMPLETE", [f"Incomplete model release bundle; missing: {', '.join(missing)}"]
 
     try:
@@ -370,7 +384,7 @@ def validate_and_load_artifact_bundle(
     except OSError as exc:
         return None, "CHECKSUM_MISMATCH", [f"Could not read checksums.sha256: {exc}"]
 
-    for rel in CHECKSUM_VERIFIED_FILES:
+    for rel in chk_files:
         expected = checksums.get(rel)
         if not expected:
             return None, "CHECKSUM_MISMATCH", [f"Missing checksum entry for {rel}"]
@@ -387,7 +401,9 @@ def validate_and_load_artifact_bundle(
     except Exception as exc:
         return None, "MANIFEST_INVALID", [f"Failed to parse artifact JSON metadata: {exc}"]
 
-    model_sha = checksums["model.onnx"]
+    model_sha = str(manifest.get("model_sha256") or "").strip().lower() if is_encrypted else checksums["model.onnx"]
+    if not model_sha:
+        model_sha = checksums[model_filename]
     license_tier = str(manifest.get("license_tier") or "unknown").strip().lower()
     if (not allow_research_models) and license_tier != "commercial_candidate":
         return None, "LICENSE_TIER_RESTRICTED", [
@@ -440,6 +456,22 @@ def validate_and_load_artifact_bundle(
         else:
             warnings.append("Calibration artifact missing valid method; exposing uncalibrated boundary_score only.")
 
+    active_dek: Optional[bytes] = None
+    if is_encrypted:
+        from engine.dsp.ml_vault import decrypt_model_bytes, get_active_model_dek
+
+        if dek_override is not None:
+            active_dek = dek_override
+        else:
+            model_id = str(manifest.get("model_id") or "porgan_structure_ml")
+            model_ver = str(manifest.get("model_version") or "v0.4.0")
+            active_dek, lock_reason = get_active_model_dek(model_id, model_ver)
+            if active_dek is None:
+                return None, lock_reason or "LICENSE_LOCKED", [
+                    f"Encrypted ML model locked ({lock_reason or 'LICENSE_LOCKED'}). "
+                    "Verify Gmail + Google Authenticator + OTP in Settings to unlock."
+                ]
+
     cache_key = (str(mdir), model_sha)
     with _CACHE_LOCK:
         cached = _SESSION_CACHE.get(cache_key)
@@ -455,12 +487,32 @@ def validate_and_load_artifact_bundle(
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = min(4, max(1, (os.cpu_count() or 2) // 2))
         sess_opts.inter_op_num_threads = 1
-        sess = ort.InferenceSession(
-            str(mdir / "model.onnx"),
-            sess_options=sess_opts,
-            providers=["CPUExecutionProvider"],
-        )
+        if is_encrypted:
+            assert active_dek is not None
+            model_bytes = decrypt_model_bytes(
+                (mdir / "model.onnx.enc").read_bytes(),
+                active_dek,
+                model_id=str(manifest.get("model_id") or "porgan_structure_ml"),
+                model_version=str(manifest.get("model_version") or "v0.4.0"),
+                expected_plain_sha256=model_sha,
+            )
+            try:
+                sess = ort.InferenceSession(
+                    model_bytes,
+                    sess_options=sess_opts,
+                    providers=["CPUExecutionProvider"],
+                )
+            finally:
+                del model_bytes
+        else:
+            sess = ort.InferenceSession(
+                str(mdir / "model.onnx"),
+                sess_options=sess_opts,
+                providers=["CPUExecutionProvider"],
+            )
     except Exception as exc:
+        if is_encrypted:
+            return None, "MODEL_DECRYPT_FAILED", [f"Failed to decrypt/initialize encrypted ONNX model: {exc}"]
         return None, "ORT_INIT_FAILED", [f"Failed to initialize ONNX CPUExecutionProvider: {exc}"]
 
     inputs = sess.get_inputs()

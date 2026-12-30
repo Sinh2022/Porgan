@@ -295,6 +295,41 @@ async fn list_daw_templates(app: AppHandle, payload: Option<Value>) -> Result<Va
 }
 
 #[tauri::command]
+async fn vault_status(app: AppHandle, payload: Option<Value>) -> Result<Value, String> {
+    run_engine_command(app, "vault-status", payload).await
+}
+
+#[tauri::command]
+async fn vault_request_otp(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "vault-request-otp", Some(payload)).await
+}
+
+#[tauri::command]
+async fn vault_verify_otp(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "vault-verify-otp", Some(payload)).await
+}
+
+#[tauri::command]
+async fn vault_deactivate(app: AppHandle) -> Result<Value, String> {
+    run_engine_command(app, "vault-deactivate", None).await
+}
+
+#[tauri::command]
+async fn vault_export_backup(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "vault-export-backup", Some(payload)).await
+}
+
+#[tauri::command]
+async fn vault_import_backup(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "vault-import-backup", Some(payload)).await
+}
+
+#[tauri::command]
+async fn vault_add_email(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "vault-add-email", Some(payload)).await
+}
+
+#[tauri::command]
 async fn get_github_status(app: AppHandle, token: Option<String>) -> Result<Value, String> {
     let payload = json!({ "token": token });
     run_engine_command(app, "github-status", Some(payload)).await
@@ -882,6 +917,13 @@ pub fn run() {
             run_organize,
             run_create_multitrack,
             list_daw_templates,
+            vault_status,
+            vault_request_otp,
+            vault_verify_otp,
+            vault_deactivate,
+            vault_export_backup,
+            vault_import_backup,
+            vault_add_email,
             get_github_status,
             submit_github_issue,
             check_updates,
