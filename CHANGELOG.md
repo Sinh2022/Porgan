@@ -2,6 +2,31 @@
 
 All notable changes to **Porgan** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Hybrid DSP + ML Song Structure `v0.5.0` (`engine/dsp/beat_this_onnx.py`, `engine/dsp/ml_structure.py`, `artifacts/models/porgan_structure_ml/research/v0.5.0/`)**:
+  - Integrated **`Beat This! small0`** ONNX neural beat/downbeat tracker paired with 3-input **`hybrid_a3_v3_metrical`** (`716,402` params, `metrical_dim=6`, `onbeat_entering` alignment, `research_only`, disabled by default).
+  - Kept default sidecar stdlib-only; added `-IncludeML` / `-IncludeResearchModel` build switches in `scripts/build-engine.ps1` bundling `Beat This! small0` and encrypted `v0.5.0/model.onnx.enc` only (never plaintext `.onnx`).
+- **Meter-Agnostic Downbeat-Anchored DP, Soft Relative Confidence & Idle Feedback Tracker (`engine/dsp/structure.py`, `engine/dsp/feedback_tracker.py`)**:
+  - Dynamic 1-bar floor anchored to real downbeats (adapting natively to `3/4`, `6/8`, `4/4`, etc. instead of fixed 4/8-beat windows) with stem role bonuses strictly on downbeats.
+  - Soft relative confidence arbitration ($\gamma = 1.5$, no hard cutoff) plus dynamic intra-track trust updates.
+  - Idle background feedback scanner (runs only when Porgan is open, idle `>= 60s`, with no active job) comparing manual DAW marker edits against Porgan snapshots to update ML vs DSP trust weights and auto-stabilizing unchanged projects after 14 days.
+- **Multitrack Reference/Full-Mix & FX Reverb/Delay Return Stem Filter (`engine/dsp/structure.py`)**:
+  - Added pure-stdlib 2-stage `_filter_multitrack_noise_stems` (`enable_multitrack_stem_filter=True`): excludes reference/instrumental prints and reverb/delay return stems by name when `n_stems >= 5` (Stage 1) and unnamed full-mix tracks in `OTHER`/`FX BUS`/empty via 100 ms envelope Pearson correlation `> 0.88` with `act_frac > 0.85` when `n_work >= 6` (Stage 2), always retaining `>= 2` stems.
+  - Verified on 3 real Nuendo projects: Pure A0 DSP mean `HR.5` `0.2963 → 0.3704 (+0.0741)` / `HR3` `0.5111 → 0.5497 (+0.0386)` / `PFC` `0.6486 → 0.6620` / `Sem` `0.6619 → 0.6824`; Hybrid `v0.5.0` mean `HR.5` `0.2099 → 0.4528 (+0.2429)` / `HR3` `0.4886 → 0.6371 (+0.1485)` / `PFC` `0.5746 → 0.6202` / `Sem` `0.5758 → 0.6627`.
+- **AES-256-GCM In-RAM Model Vault & 3FA Verification (`engine/dsp/ml_vault.py`, `services/porgan-auth-worker/`, `VaultLicensePanel.tsx`)**:
+  - Protects optional research ONNX models on disk (`model.onnx.enc`) and decrypts strictly in RAM after server-bound Personal Key + Email + Authenticator TOTP + 16-character Online OTP popup verification via Cloudflare Worker, sealed locally with Windows DPAPI + Ed25519 signatures.
+- **Adaptive Background Beat-Grid, Evidence Inspector & Independent Marker Editing (`engine/dsp/beat_grid.py`, `GainStageView.tsx`)**:
+  - Multi-meter `TempoMap` with variable-tempo badge, snap toggle (`auto` / `bar` / `beat` / `off`), raw boundary metadata, section confidence tiers, arrangement warnings, and Nuendo/Cubase marker reader (`read_nuendo_markers()`).
+- **AIFF / Multi-Format Audio Import (`engine/dsp/audio_convert.py`)**, Pro-Audio Workstation UI polish, and standalone `tools/ml/ablate_a0_multitrack.py`.
+
+### Fixed
+- Fixed 96 kHz multitrack hang & ML timeout (sum-first 22.05 kHz resampling, NumPy CIC-3 decimation, FFT K-weighting, progress streaming).
+- Fixed Nuendo/Cubase RIF2 `MRoot` gapped-ID track table resolution, nested `MFolderTrack` `tGgF` shift, multi-lane `MAutomationNode` / inline `PAudioClip` pointer shifting, and replaced marker `FAttributes` REF remapping.
+- Fixed **`×`** track exclusion on `BusPreviewBoard` across both Organize and Create modes so excluded tracks are omitted cleanly from export instead of jumping into a Top-Level group.
+- Fixed `structure.py` short-track fallback `label_source`, overlapping start-bar section guards, and `TempoSettings` copy for the default-off Hybrid ML lane.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added
