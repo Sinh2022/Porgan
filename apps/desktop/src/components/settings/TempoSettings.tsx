@@ -132,8 +132,8 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
           label="Hybrid ML"
           description={
             isVi
-              ? "Được huấn luyện bằng mạng nơ-ron Multi-Level CNN + Transformer (M-Level SSL + Hybrid A3) nhằm tăng độ chính xác phân đoạn cấu trúc bài hát (segmentation)."
-              : "Trained with a Multi-Level CNN + Transformer neural network (M-Level SSL + Hybrid A3) to improve song structure segmentation accuracy."
+              ? "Sử dụng mạng Beat This! (nhận diện nhịp mạnh/downbeat) kết hợp Multi-Level CNN + Transformer (M-Level SSL + Hybrid A3 v0.5.0) để phân đoạn cấu trúc bài hát chính xác theo nhịp."
+              : "Uses Beat This! neural downbeat tracking combined with a Multi-Level CNN + Transformer (M-Level SSL + Hybrid A3 v0.5.0) for beat-accurate song structure segmentation."
           }
           checked={vaultUnlocked && settings.useHybridMlStructure}
           disabled={!vaultUnlocked}

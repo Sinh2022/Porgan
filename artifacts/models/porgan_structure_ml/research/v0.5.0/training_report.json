@@ -1,0 +1,16 @@
+{
+  "version": "0.5.0",
+  "architecture_version": "hybrid_a3_v3_metrical",
+  "best_val_seed": 42,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "sources": [
+    "salami_ia",
+    "songformbench",
+    "harmonixset"
+  ],
+  "hardware": "cuda:Tesla T4"
+}

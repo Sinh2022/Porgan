@@ -120,7 +120,7 @@ function nowTimeStr(): string {
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<AppView>("multitrack");
   const [defaultOutDir, setDefaultOutDir] = useState<string>("");
-  const [engineVersion, setEngineVersion] = useState<string>("2.2.0");
+  const [engineVersion, setEngineVersion] = useState<string>("2.3.0");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("general");
 
   const {
@@ -159,6 +159,7 @@ export const App: React.FC = () => {
 
   const [busOverrides, setBusOverrides] = useState<Record<string, string | null>>({});
   const [excludedTrackKeys, setExcludedTrackKeys] = useState<Set<string>>(new Set());
+  const [existingExcludedTrackKeys, setExistingExcludedTrackKeys] = useState<Set<string>>(new Set());
   const [sceneHistory, setSceneHistory] = useState<SceneEntry[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
@@ -215,6 +216,11 @@ export const App: React.FC = () => {
 
   const isBusyRef = useRef(isBusy);
   isBusyRef.current = isBusy;
+  const analysisLoadingRef = useRef(analysisLoading);
+  analysisLoadingRef.current = analysisLoading;
+  const lastActivityRef = useRef<number>(Date.now());
+  const idleScanInFlightRef = useRef(false);
+  const lastIdleScanRef = useRef<number>(0);
   const sceneStateRef = useRef({ activeView, inspectedProject, inspectedMt });
   sceneStateRef.current = { activeView, inspectedProject, inspectedMt };
 
@@ -255,6 +261,49 @@ export const App: React.FC = () => {
       else if (level === "success") playFeedbackTone("ok");
     }
   }, []);
+
+  useEffect(() => {
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const evts = ["mousemove", "mousedown", "keydown", "wheel", "touchstart"] as const;
+    evts.forEach((ev) => window.addEventListener(ev, markActive, { passive: true }));
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (
+        isBusyRef.current ||
+        analysisLoadingRef.current ||
+        idleScanInFlightRef.current ||
+        now - lastActivityRef.current < 60_000 ||
+        now - lastIdleScanRef.current < 300_000
+      ) {
+        return;
+      }
+      idleScanInFlightRef.current = true;
+      lastIdleScanRef.current = now;
+      invoke<{
+        updated?: number;
+        stabilized?: number;
+        recent_finetune_ready?: number;
+      }>("feedback_idle_scan", { payload: { max_projects: 2 } })
+        .then((res) => {
+          if (res && (res.updated || 0) > 0) {
+            pushLog(
+              `[Adaptive ML] Đã học cập nhật từ ${res.updated} project đã chỉnh sửa thủ công (mẫu gần đây: ${res.recent_finetune_ready ?? 0}).`,
+              "info"
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          idleScanInFlightRef.current = false;
+        });
+    }, 30_000);
+    return () => {
+      evts.forEach((ev) => window.removeEventListener(ev, markActive));
+      window.clearInterval(timer);
+    };
+  }, [pushLog]);
 
   const persistSettings = useCallback(
     (next: AppSettings, immediate = true) => {
@@ -521,7 +570,11 @@ export const App: React.FC = () => {
   }, []);
 
   const executeOrganize = useCallback(
-    async (projectPath: string, overridesSnap: Record<string, string | null>) => {
+    async (
+      projectPath: string,
+      overridesSnap: Record<string, string | null>,
+      excludedNames: string[] = []
+    ) => {
       const silErrs = validateSilenceConfig(settingsRef.current.silence);
       delete silErrs.bpm_override;
       if (settingsRef.current.silence.enabled && Object.keys(silErrs).length > 0) {
@@ -536,6 +589,10 @@ export const App: React.FC = () => {
       setStatusKind("busy");
       setStatusText(`Đang sắp xếp: ${projectPath}`);
       pushLog(`Bắt đầu xử lý Project: ${projectPath}`, "info");
+      const effectiveOverrides: Record<string, string | null> = { ...overridesSnap };
+      for (const name of excludedNames) {
+        effectiveOverrides[name] = null;
+      }
       try {
         const res = await invoke<OrganizeResult>("run_organize", {
           payload: {
@@ -543,7 +600,8 @@ export const App: React.FC = () => {
             color_children: settingsRef.current.colorChildren,
             group_vocals: settingsRef.current.groupVocals,
             overwrite: settingsRef.current.overwriteExisting,
-            bus_overrides: overridesSnap,
+            bus_overrides: effectiveOverrides,
+            excluded_tracks: excludedNames,
             custom_buses: settingsRef.current.busConfigs,
             silence_cfg: buildSilencePayload(),
             detect_markers: settingsRef.current.detectMarkers,
@@ -827,6 +885,7 @@ export const App: React.FC = () => {
       }
       setActiveView("existing");
       setBusOverrides({});
+      setExistingExcludedTrackKeys(new Set());
       setAudioKey(null);
       setBpmConfidence(null);
       setLastRunSummary(null);
@@ -850,7 +909,7 @@ export const App: React.FC = () => {
         pushLog(`Đã nạp ${data.project_name} (${data.daw}, ${data.tracks.length} track)`, "info");
 
         if (autoRunIfQuick && settingsRef.current.quickRunOnDrop) {
-          await executeOrganize(path, {});
+          await executeOrganize(path, {}, []);
           return;
         }
 
@@ -1249,6 +1308,15 @@ export const App: React.FC = () => {
     .map((t) => t.wav_path)
     .filter((p): p is string => Boolean(p));
 
+  const selectedExistingTracks = inspectedProject
+    ? inspectedProject.tracks.filter((t) => !existingExcludedTrackKeys.has(t.id))
+    : [];
+  const excludedExistingTrackNames = inspectedProject
+    ? inspectedProject.tracks
+        .filter((t) => existingExcludedTrackKeys.has(t.id))
+        .map((t) => t.name)
+    : [];
+
   const canGoBack =
     sceneHistory.length > 0 ||
     (activeView === "existing" && inspectedProject !== null) ||
@@ -1268,6 +1336,7 @@ export const App: React.FC = () => {
         if (prev.view === "existing") {
           setInspectedProject(null);
           setBusOverrides({});
+          setExistingExcludedTrackKeys(new Set());
         } else if (prev.view === "multitrack") {
           setInspectedMt(null);
           setMtInputs([]);
@@ -1288,6 +1357,7 @@ export const App: React.FC = () => {
       setLastRunSummary(null);
       setInspectedProject(null);
       setBusOverrides({});
+      setExistingExcludedTrackKeys(new Set());
       setStatusKind("ready");
       setStatusText("Sẵn sàng • Chọn lại Project hoặc thư mục Multitrack WAV");
     } else if (activeView === "multitrack" && inspectedMt) {
@@ -1366,9 +1436,14 @@ export const App: React.FC = () => {
   };
 
   const handleReanalyzeAudio = () => {
+    const existingSelectedWavs = selectedExistingTracks
+      .map((t) => t.wav_path)
+      .filter((p): p is string => Boolean(p));
     const wavs =
       activeView === "multitrack"
         ? selectedMtWavPaths
+        : existingSelectedWavs.length > 0
+        ? existingSelectedWavs
         : inspectedProject?.wav_paths || [];
     if (analysisLoading || wavs.length === 0) return;
     if (settings.silence.bpm_override) {
@@ -1429,10 +1504,42 @@ export const App: React.FC = () => {
     });
   };
 
+  const toggleExistingTrackIncluded = (trackKey: string) => {
+    setExistingExcludedTrackKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackKey)) next.delete(trackKey);
+      else next.add(trackKey);
+      return next;
+    });
+  };
+
+  const setExistingTracksIncluded = (trackKeys: string[], included: boolean) => {
+    setExistingExcludedTrackKeys((prev) => {
+      const next = new Set(prev);
+      for (const k of trackKeys) {
+        if (included) next.delete(k);
+        else next.add(k);
+      }
+      return next;
+    });
+  };
+
+  const invertExistingTrackSelection = () => {
+    if (!inspectedProject) return;
+    setExistingExcludedTrackKeys((prev) => {
+      const next = new Set<string>();
+      for (const t of inspectedProject.tracks) {
+        if (!prev.has(t.id)) next.add(t.id);
+      }
+      return next;
+    });
+  };
+
   const handleCloseExisting = useCallback(() => {
     if (isBusyRef.current) return;
     setInspectedProject(null);
     setBusOverrides({});
+    setExistingExcludedTrackKeys(new Set());
     setDetectedSections([]);
     setAudioKey(null);
     setBpmConfidence(null);
@@ -1508,6 +1615,8 @@ export const App: React.FC = () => {
     : activeView === "existing"
     ? !inspectedProject
       ? isVi ? "Hãy chọn hoặc kéo thả file Project DAW trước" : "Select or drop a DAW project first"
+      : selectedExistingTracks.length === 0
+      ? isVi ? "Chưa chọn track nào để gom Bus" : "No tracks selected for Bus organization"
       : ""
     : activeView === "multitrack"
     ? !inspectedMt
@@ -1579,11 +1688,11 @@ export const App: React.FC = () => {
           targetPath: inspectedProject.path,
           onConfirm: () => {
             setOverwriteConfirm(null);
-            void executeOrganize(inspectedProject.path, busOverrides);
+            void executeOrganize(inspectedProject.path, busOverrides, excludedExistingTrackNames);
           },
         });
       } else {
-        void executeOrganize(inspectedProject.path, busOverrides);
+        void executeOrganize(inspectedProject.path, busOverrides, excludedExistingTrackNames);
       }
     } else if (activeView === "multitrack" && inspectedMt) {
       void executeCreateMultitrack(selectedMtWavPaths, mtProjectName, busOverrides);
@@ -1758,10 +1867,18 @@ export const App: React.FC = () => {
               canRun={canRun}
               runDisabledReason={runDisabledReason}
               primaryRunLabel={
-                isVi
+                existingExcludedTrackKeys.size > 0
+                  ? isVi
+                    ? `Xuất Project (${selectedExistingTracks.length}/${inspectedProject.tracks.length} track)`
+                    : `Export Project (${selectedExistingTracks.length}/${inspectedProject.tracks.length} tracks)`
+                  : isVi
                   ? `Xuất Project (${inspectedProject.tracks.length} track)`
                   : `Export Project (${inspectedProject.tracks.length} tracks)`
               }
+              excludedTrackKeys={existingExcludedTrackKeys}
+              onToggleTrackIncluded={toggleExistingTrackIncluded}
+              onSetTracksIncluded={setExistingTracksIncluded}
+              onInvertSelection={invertExistingTrackSelection}
               lastOutputPath={lastOutputPath}
               onOpenOutputFolder={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath }).catch(() => {})}
               onOpenOutputInDaw={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath }).catch(() => {})}
@@ -2264,7 +2381,7 @@ export const App: React.FC = () => {
               settings={settings}
               defaultOutDir={defaultOutDir}
               engineVersion={engineVersion}
-              appVersion="2.2.0"
+              appVersion="2.3.0"
               activeCategory={settingsCategory}
               onSelectCategory={setSettingsCategory}
               saveStatus={saveStatus}
@@ -2417,31 +2534,30 @@ export const App: React.FC = () => {
         copyAudio={settings.mtCopyAudio}
         copyBytes={selectedMtTracks.reduce((acc, t) => acc + (t.size_bytes || 0), 0)}
         busSummary={(() => {
-          const srcTracks = activeView === "multitrack" ? selectedMtTracks : inspectedProject?.tracks || [];
+          const srcTracks = activeView === "multitrack" ? selectedMtTracks : selectedExistingTracks;
           const counts = new Map<string, number>();
           for (const t of srcTracks) {
             const b =
               t.name in busOverrides
-                ? busOverrides[t.name] || "Top-Level"
+                ? busOverrides[t.name]
                 : t.auto_bus === null || t.auto_bus === "VOCAL BUS"
                 ? settings.groupVocals
                   ? "VOCAL BUS"
-                  : "Top-Level"
-                : t.bus || "Top-Level";
+                  : null
+                : t.bus;
+            if (!b) continue;
             counts.set(b, (counts.get(b) || 0) + 1);
           }
           return Array.from(counts.entries()).map(([name, count]) => ({
             name,
             count,
-            color:
-              activeBusConfigs.find((c) => c.name === name)?.hex_color ||
-              (name === "Top-Level" ? "#F59E0B" : "#60CDFF"),
+            color: activeBusConfigs.find((c) => c.name === name)?.hex_color || "#60CDFF",
           }));
         })()}
         trackCount={
           activeView === "multitrack"
             ? selectedMtTracks.length
-            : inspectedProject?.tracks.length || 0
+            : selectedExistingTracks.length
         }
         bpm={activeView === "multitrack" ? effectiveMtBpm : effectiveExistingBpm}
         keyLabel={audioKey ? `${audioKey.key} • ${audioKey.camelot}` : null}

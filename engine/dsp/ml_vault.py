@@ -420,7 +420,7 @@ def _http_json(
     headers: Optional[dict[str, str]] = None,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
-    req_headers = {"Accept": "application/json", "User-Agent": "Porgan-Desktop/2.2.0"}
+    req_headers = {"Accept": "application/json", "User-Agent": "Porgan-Desktop/2.3.0"}
     if headers:
         req_headers.update(headers)
     data = None

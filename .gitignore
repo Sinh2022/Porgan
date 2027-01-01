@@ -47,6 +47,7 @@ data_cache/
 *.npy
 artifacts/models/porgan_structure_ml/**/model.safetensors
 artifacts/models/porgan_structure_ml/research/**/*.onnx
+artifacts/models/beat_this/*.onnx
 artifacts/reports/ia_metadata_cache/
 
 # Porgan Vault & Cloudflare Worker build/secrets (never commit secrets or backups)

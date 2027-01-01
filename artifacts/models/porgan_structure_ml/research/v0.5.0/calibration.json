@@ -1,0 +1,162 @@
+{
+  "calibration_version": "boundary_temperature_v0.5.0",
+  "method": "temperature",
+  "parameters": {
+    "temperature": 0.8
+  },
+  "model_sha256": "773501744b8c645fc2074a676a958e8443e2597d02b6343d03568342c1d59720",
+  "split": "val",
+  "val_nll": 0.08772,
+  "val_before": {
+    "ece": 0.0438,
+    "brier": 0.02465,
+    "reliability": [
+      {
+        "bin_lo": 0.0,
+        "bin_hi": 0.1,
+        "count": 87402,
+        "mean_prob": 0.0119,
+        "emp_freq": 0.0019
+      },
+      {
+        "bin_lo": 0.1,
+        "bin_hi": 0.2,
+        "count": 4465,
+        "mean_prob": 0.1429,
+        "emp_freq": 0.032
+      },
+      {
+        "bin_lo": 0.2,
+        "bin_hi": 0.30000000000000004,
+        "count": 2398,
+        "mean_prob": 0.2469,
+        "emp_freq": 0.0538
+      },
+      {
+        "bin_lo": 0.30000000000000004,
+        "bin_hi": 0.4,
+        "count": 1891,
+        "mean_prob": 0.3494,
+        "emp_freq": 0.0629
+      },
+      {
+        "bin_lo": 0.4,
+        "bin_hi": 0.5,
+        "count": 1821,
+        "mean_prob": 0.4464,
+        "emp_freq": 0.0813
+      },
+      {
+        "bin_lo": 0.5,
+        "bin_hi": 0.6000000000000001,
+        "count": 967,
+        "mean_prob": 0.5443,
+        "emp_freq": 0.1458
+      },
+      {
+        "bin_lo": 0.6000000000000001,
+        "bin_hi": 0.7000000000000001,
+        "count": 550,
+        "mean_prob": 0.6497,
+        "emp_freq": 0.1964
+      },
+      {
+        "bin_lo": 0.7000000000000001,
+        "bin_hi": 0.8,
+        "count": 452,
+        "mean_prob": 0.7487,
+        "emp_freq": 0.2876
+      },
+      {
+        "bin_lo": 0.8,
+        "bin_hi": 0.9,
+        "count": 453,
+        "mean_prob": 0.853,
+        "emp_freq": 0.4327
+      },
+      {
+        "bin_lo": 0.9,
+        "bin_hi": 1.0,
+        "count": 1412,
+        "mean_prob": 0.9687,
+        "emp_freq": 0.6919
+      }
+    ]
+  },
+  "val_after": {
+    "ece": 0.03507,
+    "brier": 0.02396,
+    "reliability": [
+      {
+        "bin_lo": 0.0,
+        "bin_hi": 0.1,
+        "count": 89965,
+        "mean_prob": 0.0074,
+        "emp_freq": 0.0027
+      },
+      {
+        "bin_lo": 0.1,
+        "bin_hi": 0.2,
+        "count": 3170,
+        "mean_prob": 0.1434,
+        "emp_freq": 0.0391
+      },
+      {
+        "bin_lo": 0.2,
+        "bin_hi": 0.30000000000000004,
+        "count": 1822,
+        "mean_prob": 0.2465,
+        "emp_freq": 0.0637
+      },
+      {
+        "bin_lo": 0.30000000000000004,
+        "bin_hi": 0.4,
+        "count": 1589,
+        "mean_prob": 0.3496,
+        "emp_freq": 0.0629
+      },
+      {
+        "bin_lo": 0.4,
+        "bin_hi": 0.5,
+        "count": 1431,
+        "mean_prob": 0.4456,
+        "emp_freq": 0.0874
+      },
+      {
+        "bin_lo": 0.5,
+        "bin_hi": 0.6000000000000001,
+        "count": 819,
+        "mean_prob": 0.5448,
+        "emp_freq": 0.1343
+      },
+      {
+        "bin_lo": 0.6000000000000001,
+        "bin_hi": 0.7000000000000001,
+        "count": 504,
+        "mean_prob": 0.6485,
+        "emp_freq": 0.1825
+      },
+      {
+        "bin_lo": 0.7000000000000001,
+        "bin_hi": 0.8,
+        "count": 449,
+        "mean_prob": 0.7504,
+        "emp_freq": 0.2695
+      },
+      {
+        "bin_lo": 0.8,
+        "bin_hi": 0.9,
+        "count": 421,
+        "mean_prob": 0.8522,
+        "emp_freq": 0.361
+      },
+      {
+        "bin_lo": 0.9,
+        "bin_hi": 1.0,
+        "count": 1641,
+        "mean_prob": 0.976,
+        "emp_freq": 0.6563
+      }
+    ]
+  }
+}

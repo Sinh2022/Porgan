@@ -1,0 +1,19 @@
+{
+  "sample_rate": 22050,
+  "n_mels": 64,
+  "n_fft": 1024,
+  "hop_length": 256,
+  "f_min": 0.0,
+  "f_max": 11025.0,
+  "patch_frames": 128,
+  "mel_norm": "slaney",
+  "htk": false,
+  "center": true,
+  "pad_mode": "constant",
+  "beat_centering": "center_frame=round(time_sec*sr/hop_length)",
+  "embedded_input_normalization": true,
+  "patch_duration_sec": 1.4861,
+  "metrical_dim": 6,
+  "boundary_alignment": "onbeat_entering",
+  "beat_tracker": "beat_this_small0"
+}

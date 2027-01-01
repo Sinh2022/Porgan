@@ -75,6 +75,19 @@ _ACTIVE_BUS_OVERRIDES: contextvars.ContextVar[Optional[dict[str, Optional[str]]]
 _ACTIVE_BUS_SESSION: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
     "daw_bus_session", default=None
 )
+_ACTIVE_EXCLUDED_TRACKS: contextvars.ContextVar[Optional[set[str]]] = contextvars.ContextVar(
+    "daw_excluded_tracks", default=None
+)
+
+
+def is_track_excluded(name: str) -> bool:
+    """Return True if *name* is explicitly excluded within the active bus_override_scope."""
+    excluded = _ACTIVE_EXCLUDED_TRACKS.get()
+    if not excluded:
+        return False
+    k_raw = (name or "").strip().lower()
+    k_norm = _norm_override_key(name)
+    return k_raw in excluded or k_norm in excluded
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -271,13 +284,25 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
 def bus_override_scope(
     overrides: Optional[dict[str, Optional[str]]] = None,
     custom_buses: Optional[list[dict]] = None,
+    excluded_tracks: Optional[list[str]] = None,
 ):
-    """Temporarily apply custom Bus definitions and track-level Bus overrides within this context."""
+    """Temporarily apply custom Bus definitions, excluded tracks, and track-level Bus overrides within this context."""
     session = _build_session(custom_buses)
     session_token = _ACTIVE_BUS_SESSION.set(session) if session is not None else None
 
     override_token = None
+    excluded_token = None
     try:
+        if excluded_tracks:
+            excl_set: set[str] = set()
+            for item in excluded_tracks:
+                if not item:
+                    continue
+                s = str(item)
+                excl_set.add(s.strip().lower())
+                excl_set.add(_norm_override_key(s))
+            if excl_set:
+                excluded_token = _ACTIVE_EXCLUDED_TRACKS.set(excl_set)
         if overrides:
             active_session = _ACTIVE_BUS_SESSION.get()
             by_name = active_session["by_name"] if active_session else dict(BUS_BY_NAME)
@@ -317,6 +342,8 @@ def bus_override_scope(
             override_token = _ACTIVE_BUS_OVERRIDES.set(normalized)
         yield
     finally:
+        if excluded_token is not None:
+            _ACTIVE_EXCLUDED_TRACKS.reset(excluded_token)
         if override_token is not None:
             _ACTIVE_BUS_OVERRIDES.reset(override_token)
         if session_token is not None:
@@ -723,6 +750,8 @@ def classify_track(name: str, group_vocals: bool = False) -> Optional[str]:
     Classify a track name into one of the active instrument Bus folders (or None for ungrouped Vocal).
     Respects active track overrides and custom Bus definitions when inside bus_override_scope().
     """
+    if is_track_excluded(name):
+        return None
     overrides = _ACTIVE_BUS_OVERRIDES.get()
     if overrides:
         k_raw = (name or "").strip().lower()

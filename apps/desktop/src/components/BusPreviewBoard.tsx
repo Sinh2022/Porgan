@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BUS_COLOR_PALETTE, getVocalBusName, shortBusLabel } from "../busCatalog";
 import { BusDef, CustomBusConfig, DawTemplateItem, LanguageCode, SongSection, TrackItem } from "../types";
 import {
@@ -230,8 +230,13 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
     left: number;
   } | null>(null);
 
+  const getTrackKey = useCallback(
+    (t: TrackItem) => (mode === "existing" ? t.id : t.wav_path || t.id),
+    [mode]
+  );
+
   const overrideCount = Object.keys(overrides).length;
-  const isSelectable = mode === "multitrack" && excludedTrackKeys !== undefined;
+  const isSelectable = excludedTrackKeys !== undefined;
 
   const busMap = useMemo(() => {
     const m: Record<string, { name: string; hex_color: string; id: string; isCustom?: boolean; enabled?: boolean }> = {};
@@ -262,15 +267,15 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
 
   const selectedCount = useMemo(() => {
     if (!isSelectable) return tracks.length;
-    return tracks.filter((t) => !excludedTrackKeys.has(trackKeyOf(t))).length;
-  }, [isSelectable, tracks, excludedTrackKeys]);
+    return tracks.filter((t) => !excludedTrackKeys.has(getTrackKey(t))).length;
+  }, [isSelectable, tracks, excludedTrackKeys, getTrackKey]);
 
   const selectedCopyBytes = useMemo(() => {
     return tracks.reduce((acc, t) => {
-      if (isSelectable && excludedTrackKeys.has(trackKeyOf(t))) return acc;
+      if (isSelectable && excludedTrackKeys.has(getTrackKey(t))) return acc;
       return acc + (t.size_bytes || 0);
     }, 0);
-  }, [isSelectable, tracks, excludedTrackKeys]);
+  }, [isSelectable, tracks, excludedTrackKeys, getTrackKey]);
 
   const { poolTracks, filteredKeys } = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -278,18 +283,18 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
     const keys: string[] = [];
     for (const t of effectiveTracks) {
       if (q && !t.name.toLowerCase().includes(q)) continue;
-      const k = trackKeyOf(t);
+      const k = getTrackKey(t);
       if (onlySelected && isSelectable && excludedTrackKeys.has(k)) continue;
       list.push(t);
       keys.push(k);
     }
     return { poolTracks: list, filteredKeys: keys };
-  }, [effectiveTracks, search, onlySelected, isSelectable, excludedTrackKeys]);
+  }, [effectiveTracks, search, onlySelected, isSelectable, excludedTrackKeys, getTrackKey]);
 
   const { busCards, hiddenEmptyBuiltins, nonEmptyBusCount } = useMemo(() => {
     const buckets: Record<string, TrackItem[]> = {};
     for (const t of effectiveTracks) {
-      if (isSelectable && excludedTrackKeys.has(trackKeyOf(t))) continue;
+      if (isSelectable && excludedTrackKeys.has(getTrackKey(t))) continue;
       const key = t.bus ?? "UNGROUPED";
       if (!buckets[key]) buckets[key] = [];
       buckets[key].push(t);
@@ -347,36 +352,18 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
       });
     }
 
-    const ungroupedItems = buckets["UNGROUPED"] || [];
-    if (
-      ungroupedItems.length > 0 ||
-      showEmptyBuses ||
-      !groupVocals ||
-      Boolean(dragState?.active)
-    ) {
-      cards.push({
-        id: "UNGROUPED",
-        key: "UNGROUPED",
-        label: "Ngoài Bus (Top-Level)",
-        color: "#F59E0B",
-        isCustom: false,
-        isPinned: false,
-        items: ungroupedItems,
-      });
-    }
-
     const nonEmptyCount = cards.filter((c) => c.items.length > 0).length;
     return { busCards: cards, hiddenEmptyBuiltins: hiddenBuiltins, nonEmptyBusCount: nonEmptyCount };
   }, [
     effectiveTracks,
     isSelectable,
     excludedTrackKeys,
+    getTrackKey,
     busConfigs,
     groupVocals,
     pinnedBusIds,
     showEmptyBuses,
     busMap,
-    dragState?.active,
   ]);
 
   const destPreview = useMemo(
@@ -384,7 +371,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
     [mtOutDir, mtProjectName, mtCreateSubfolder]
   );
 
-  const allKeys = useMemo(() => tracks.map(trackKeyOf), [tracks]);
+  const allKeys = useMemo(() => tracks.map(getTrackKey), [tracks, getTrackKey]);
   const hasSearch = search.trim().length > 0;
 
   // Pointer-event Drag & Drop engine (avoids WebView2 HTML5 drag conflict with Tauri dragDropEnabled)
@@ -439,7 +426,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
         if (cb.isSelectable && cb.excludedTrackKeys?.has(dragState.trackKey)) {
           cb.onSetTracksIncluded?.([dragState.trackKey], true);
         }
-        cb.onChangeTrackBus(dragState.trackName, finalBus === "UNGROUPED" ? null : finalBus);
+        cb.onChangeTrackBus(dragState.trackName, finalBus);
       }
       setDragState(null);
     };
@@ -537,7 +524,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
     setPickerState(null);
     setDragState({
       trackName: trk.name,
-      trackKey: trackKeyOf(trk),
+      trackKey: getTrackKey(trk),
       startX: e.clientX,
       startY: e.clientY,
       x: e.clientX,
@@ -550,13 +537,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   const handleRemoveFromGroup = (trk: TrackItem) => {
     if (isBusy) return;
     if (isSelectable) {
-      onToggleTrackIncluded?.(trackKeyOf(trk));
-      return;
-    }
-    if (trk.bus !== null) {
-      onChangeTrackBus(trk.name, null);
-    } else if (trk.auto_bus !== null) {
-      onChangeTrackBus(trk.name, trk.auto_bus);
+      onToggleTrackIncluded?.(getTrackKey(trk));
     }
   };
 
@@ -879,11 +860,13 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               </div>
             ) : (
               poolTracks.map((trk) => {
-                const tKey = trackKeyOf(trk);
+                const tKey = getTrackKey(trk);
                 const isIncluded = !isSelectable || !excludedTrackKeys.has(tKey);
-                const busKey = trk.bus ?? "UNGROUPED";
+                const busKey = trk.bus;
                 const busColor =
-                  busKey === "UNGROUPED" ? "#F59E0B" : busMap[busKey]?.hex_color || "#60CDFF";
+                  busKey === null ? "#8E95A5" : busMap[busKey]?.hex_color || "#60CDFF";
+                const busDisplay =
+                  busKey === null ? (isVi ? "Chưa gán" : "No Bus") : shortBusLabel(busKey);
                 const metaTip = [
                   trk.filename || trk.name,
                   formatDuration(trk.duration_sec),
@@ -922,12 +905,12 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                         className="audio-bus-tag"
                         disabled={isBusy}
                         aria-haspopup="menu"
-                        aria-label={`Đổi Bus cho ${trk.name} (hiện tại ${busKey === "UNGROUPED" ? "Ngoài Bus" : busKey})`}
+                        aria-label={`Đổi Bus cho ${trk.name} (hiện tại ${busKey ?? (isVi ? "Chưa gán" : "No Bus")})`}
                         title="Click to reassign Bus"
                         onClick={(e) => openBusPicker(e, trk)}
                       >
                         <span className="audio-bus-dot" style={{ backgroundColor: busColor }} />
-                        <span>{shortBusLabel(busKey)}</span>
+                        <span>{busDisplay}</span>
                       </button>
                     ) : (
                       <button
@@ -1095,7 +1078,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             >
               {busCards.map((group) => {
                 const isDropHover = dragState?.active && dragState.hoverBus === group.key;
-                const isEditable = group.key !== "UNGROUPED";
+                const isEditable = true;
                 const isEditingTitle = editingBusId === group.id;
 
                 return (
@@ -1231,12 +1214,15 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                           {group.items.map((trk) => {
                             const isEdited = trk.name in overrides;
                             const isBeingDragged =
-                              dragState?.active && dragState.trackKey === trackKeyOf(trk);
-                            const removeLabel = isSelectable
-                              ? `Bỏ "${trk.name}" khỏi dự án xuất (vẫn giữ trong Danh sách Audio)`
-                              : trk.bus !== null
-                              ? `Đưa "${trk.name}" ra Ngoài Bus`
-                              : `Khôi phục nhóm mặc định cho "${trk.name}"`;
+                              dragState?.active && dragState.trackKey === getTrackKey(trk);
+                            const removeLabel =
+                              mode === "multitrack"
+                                ? isVi
+                                  ? `Bỏ "${trk.name}" khỏi dự án xuất (vẫn giữ trong Danh sách Audio)`
+                                  : `Exclude "${trk.name}" from export (kept in Audio List)`
+                                : isVi
+                                ? `Loại "${trk.name}" khỏi lần gom Bus này (vẫn giữ trong Danh sách Track)`
+                                : `Exclude "${trk.name}" from Bus organization (kept in Track List)`;
                             return (
                               <div
                                 key={trk.id}
@@ -1563,9 +1549,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
           role="menu"
           style={{ top: pickerState.top, left: pickerState.left }}
         >
-          {busCards
-            .filter((c) => c.key !== "UNGROUPED")
-            .map((c) => {
+          {busCards.map((c) => {
               const isActive = (pickerState.track.bus ?? null) === c.key;
               return (
                 <button
@@ -1574,7 +1558,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   role="menuitem"
                   className={`bus-picker-item ${isActive ? "active" : ""}`}
                   onClick={() => {
-                    const tKey = trackKeyOf(pickerState.track);
+                    const tKey = getTrackKey(pickerState.track);
                     if (isSelectable && excludedTrackKeys?.has(tKey)) {
                       onSetTracksIncluded?.([tKey], true);
                     }
@@ -1599,7 +1583,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                     role="menuitem"
                     className={`bus-picker-item ${isActive ? "active" : ""}`}
                     onClick={() => {
-                      const tKey = trackKeyOf(pickerState.track);
+                      const tKey = getTrackKey(pickerState.track);
                       if (isSelectable && excludedTrackKeys?.has(tKey)) {
                         onSetTracksIncluded?.([tKey], true);
                       }
@@ -1614,23 +1598,23 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               })}
             </>
           )}
-          <div className="bus-picker-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className={`bus-picker-item ${(pickerState.track.bus ?? null) === null ? "active" : ""}`}
-            onClick={() => {
-              const tKey = trackKeyOf(pickerState.track);
-              if (isSelectable && excludedTrackKeys?.has(tKey)) {
-                onSetTracksIncluded?.([tKey], true);
-              }
-              onChangeTrackBus(pickerState.track.name, null);
-              setPickerState(null);
-            }}
-          >
-            <span className="bus-dot" style={{ backgroundColor: "#F59E0B" }} />
-            <span>{isVi ? "Ngoài Bus (Top-Level)" : "Top-Level (No Bus)"}</span>
-          </button>
+          {isSelectable && !excludedTrackKeys?.has(getTrackKey(pickerState.track)) && (
+            <>
+              <div className="bus-picker-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                className="bus-picker-item"
+                onClick={() => {
+                  onSetTracksIncluded?.([getTrackKey(pickerState.track)], false);
+                  setPickerState(null);
+                }}
+              >
+                <span className="bus-dot" style={{ backgroundColor: "#F87171" }} />
+                <span>{isVi ? "Bỏ qua track này" : "Exclude this track"}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -1682,13 +1666,10 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             <span
               className="drag-ghost-target"
               style={{
-                color:
-                  dragState.hoverBus === "UNGROUPED"
-                    ? "#F59E0B"
-                    : busMap[dragState.hoverBus]?.hex_color || "#60CDFF",
+                color: busMap[dragState.hoverBus]?.hex_color || "#60CDFF",
               }}
             >
-              → {dragState.hoverBus === "UNGROUPED" ? (isVi ? "Ngoài Bus" : "Top-Level") : dragState.hoverBus}
+              → {dragState.hoverBus}
             </span>
           )}
         </div>

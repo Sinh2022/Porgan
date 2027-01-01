@@ -1,8 +1,8 @@
-# Porgan Hybrid DSP + ML Integration Report (`v0.4.0`)
+# Porgan Hybrid DSP + ML Integration Report (`v0.4.0 → v0.5.0`)
 
 **Branch:** `integrate_trained_porgan` (baseline `01e44d51e43edd4d8b5f19eab9326849c6e4f518`)  
 **Research Source Repo:** `D:\Porgan Train` (`research/music-structure-ml-training` @ `01e44d51e43edd4d8b5f19eab9326849c6e4f518`)  
-**Model Artifact:** `artifacts/models/porgan_structure_ml/research/v0.4.0/` (`license_tier: "research_only"`)  
+**Model Artifacts:** `artifacts/models/porgan_structure_ml/research/{v0.4.0,v0.5.0}/` (`license_tier: "research_only"`, encrypted on disk as `model.onnx.enc`)  
 **Default Production State:** `ml_mode = "off"` (A0 DSP authoritative; `commercial_candidate/` intentionally empty)
 
 ---
@@ -216,3 +216,60 @@ Remaining blockers:
 - Commercial provenance: All 1,446 training tracks (SALAMI-IA, SongFormBench, HarmonixSet BigVGAN) lack verified commercial/derivative audio clearance; commercial_candidate/ must remain empty and ml_mode="off" by default.
 - Boundary median error in hybrid A0 DP: E3 MedErr = 10.74s (> 2.0s gate) and UnderSeg = 0.2898 due to coarse bar-level A0 DP constraining boundary density (whereas A3 standalone achieves MedErr = 1.29s / E5 = 0.69s).
 ```
+
+---
+
+## 11. `v0.5.0` Upgrade (`hybrid_a3_v3_metrical`, `Beat This!`, Downbeat-Anchored DP, Module 1 Stem Filter & Model Vault)
+
+### 11.1 Architecture & Integration Changes
+- **Neural Beat/Downbeat Tracker (`engine/dsp/beat_this_onnx.py`):** Paired **`Beat This! small0.onnx`** (gitignored; bundled via `-IncludeML`) to produce meter-agnostic downbeat anchors and 6-dim metrical features (`metrical_dim=6`).
+- **3-Input Structure Model (`hybrid_a3_v3_metrical`, `716,402` params, opset 18):** Upgraded boundary alignment to `onbeat_entering`, trained on Kaggle Tesla T4 CUDA across the same zero-leakage 1,446-track split (`train=1,020`, `val=219`, `test=207`), 3 seeds (`42, 1337, 2026`). Best validation seed: `42` (`temperature=0.8`, `val_nll=0.08772`, `ECE 0.0438 → 0.03507`, `Brier 0.02465 → 0.02396`).
+- **Meter-Agnostic Downbeat-Anchored DP & Soft Confidence Arbitration (`engine/dsp/structure.py`):** Uses a dynamic 1-bar floor derived from real `Beat This!` downbeats (handling `3/4`, `6/8`, `4/4`, etc. cleanly without hardcoded 4/8-beat windows), stem role bonuses strictly on downbeats, and soft relative confidence weighting ($\gamma = 1.5$, no hard cutoff).
+- **Idle Background Feedback Tracker (`engine/dsp/feedback_tracker.py`):** Scans recent DAW projects (`.rpp`, `.npr`/`.cpr` via `read_nuendo_markers()`) only when Porgan is open, idle `>= 60s`, and no job is running; updates dynamic ML vs DSP trust weights and auto-stabilizes projects unchanged for 14 days.
+- **Module 1 Multitrack Stem Filter (`engine/dsp/structure.py`, stdlib-only):** Excludes Reference/Full-Mix & FX Reverb/Delay return tracks (`n_stems >= 5`, Stage 1 regex; Stage 2 unnamed mix-correlated track `r > 0.88`, `act_frac > 0.85` when `n_work >= 6`, preserving `>= 2` stems) with `stem_thresh` kept at `p75 - 18.0`.
+- **Encrypted In-RAM Model Vault (`engine/dsp/ml_vault.py`, `services/porgan-auth-worker/`):** Encrypts `model.onnx` into `model.onnx.enc` (`PGMV1`, AES-256-GCM) and decrypts strictly in RAM after 3FA verification (server-bound Personal Key + Email + TOTP + 16-char Online OTP), sealed locally with Windows DPAPI + Ed25519.
+
+### 11.2 Held-Out Test Metrics (`207` Tracks, Kaggle Tesla T4)
+
+| Seed | Cal Temp | HR.5F | HR3F | PFC | NCE | V-meas | L-meas | SemF1 | OverSeg | UnderSeg | MedErr |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **42 (best val, shipped)** | 0.8 | **0.5457** | **0.7106** | 0.6708 | 0.6765 | 0.6143 | 0.6049 | 0.5497 | 0.2058 | 0.0933 | **1.13s** |
+| 1337 | 0.7 | 0.5444 | 0.7050 | 0.6624 | 0.6706 | 0.6104 | 0.6019 | 0.5587 | 0.1767 | 0.0991 | 1.32s |
+| 2026 | — | 0.5511 | 0.7121 | 0.6741 | 0.6786 | 0.6159 | 0.6065 | 0.5688 | 0.1967 | 0.0961 | 1.27s |
+
+### 11.3 `research/v0.5.0` SHA256 Checksums (`checksums.sha256`)
+
+| File | SHA256 |
+|---|---|
+| `calibration.json` | `6911d9a9bf89dfe48d0da124298af4a9527d764ea605cc62d4596ccac2c2cf70` |
+| `dataset_manifest.json` | `d48326994e5965775520e652f8afdb8c7c82e7f56bd2a7769d61b1dc61945543` |
+| `evaluation_report.json` | `b58615ead5a955f7f618464f659f56010567c49f2fa03e4e169407eafed2bb21` |
+| `feature_config.json` | `d6a3914fe9feca09ebd3b97391e77a92f0ebea5da56a610a0a30beee0e0430e5` |
+| `label_map.json` | `f45f91bb1cb35da59ba28a67f53e72026054fd58f1aef61e99daa15a71b75b99` |
+| `model.onnx.enc` | `a6a988a0e61341b6886b0f4080eda3811a07ee33dcc4335d6e75d38c0bb4b1b0` |
+| `model_manifest.json` | `0f199eb739b52dc80282e0f3e4e1f333cde6e69a3c775cbea25212af83e8be21` |
+| `thresholds.json` | `8b7c55b8f534fe690f928efdb6ccb55f886c202488e278506cbe7ee3e093bea5` |
+| `training_report.json` | `c086edb70aac99a792d0aa3b333a8fd1c93c89a89939002801036abc60fff02c` |
+
+*(Plaintext `model.onnx` — SHA256 `773501744b8c645fc2074a676a958e8443e2597d02b6343d03568342c1d59720` — is gitignored and never bundled in the installer.)*
+
+### 11.4 Real DAW Multitrack Cross-Check (Module 1 Stem Filter `OFF → ON`)
+
+Tested across 3 user-confirmed real Nuendo (`.npr`) projects (`180 Degree` 26 tracks → dropped 5; `Amenohi` 15 tracks → dropped 1; `SGĐKL` 3 tracks → dropped 0):
+
+| Mode | Project | HR.5 | HR3 | PFC | Sem | Segs |
+|---|---|---:|---:|---:|---:|---:|
+| **Pure A0 DSP** | `180 Degree` | 0.0000 → 0.0000 | 0.4444 → 0.3158 | 0.7057 → 0.6575 | 0.6586 → 0.6300 | 8 → 9 |
+| **Pure A0 DSP** | `Amenohi` | 0.0000 → 0.2222 | 0.2000 → 0.4444 | 0.4004 → 0.4888 | 0.3990 → 0.4893 | 10 → 8 |
+| **Pure A0 DSP** | `SGĐKL` | 0.8889 → 0.8889 | 0.8889 → 0.8889 | 0.8397 → 0.8397 | 0.9279 → 0.9279 | 10 → 10 |
+| **Pure A0 DSP** | **Mean (Δ)** | **0.2963 → 0.3704 (+0.0741)** | **0.5111 → 0.5497 (+0.0386)** | **0.6486 → 0.6620 (+0.0134)** | **0.6619 → 0.6824 (+0.0205)** | — |
+| **Hybrid `v0.5.0`** | `180 Degree` | 0.4211 → 0.5000 | 0.6316 → 0.7000 | 0.6899 → 0.8147 | 0.6872 → 0.8150 | 9 → 10 |
+| **Hybrid `v0.5.0`** | `Amenohi` | 0.0909 → 0.7407 | 0.3636 → 0.7407 | 0.4676 → 0.4796 | 0.3397 → 0.4727 | 12 → 17 |
+| **Hybrid `v0.5.0`** | `SGĐKL` | 0.1176 → 0.1176 | 0.4706 → 0.4706 | 0.5664 → 0.5664 | 0.7005 → 0.7005 | 9 → 9 |
+| **Hybrid `v0.5.0`** | **Mean (Δ)** | **0.2099 → 0.4528 (+0.2429)** | **0.4886 → 0.6371 (+0.1485)** | **0.5746 → 0.6202 (+0.0456)** | **0.5758 → 0.6627 (+0.0869)** | — |
+
+### 11.5 `v0.5.0` Automated Verification
+- **Pytest (`19/19 PASSED`):** `test_feedback_and_downbeat_dp.py` (6, incl. `sys.modules['numpy'] = None` stdlib-only check), `test_vault_crypto_and_flow.py` (5), `test_hybrid_ml_integration.py` (8).
+- **Synthetic Benchmark (`tests/benchmark_structure.py`):** `Invariants OK: True`, `HR.5 F1=0.894`, `HR3 F1=0.959`, `Median Err=0.0s`, `PFC F1=0.945`, `Macro-F1=0.836`, `Confident Acc=0.950`, `Abstain=0.003`.
+- **Desktop Installer Build (`scripts/build-desktop.ps1 -IncludeML -IncludeResearchModel`):** `Porgan_2.3.0_x64-setup.exe` (`53.90 MiB`, bundles `Beat This! small0` + encrypted `v0.5.0/model.onnx.enc` only).
+- **Licensing Status:** `research_only`; `commercial_candidate/` remains empty and `ml_mode = "off"` by default.

@@ -468,3 +468,85 @@ def test_fail_closed_fallbacks_all_faults(tmp_path: Path, exported_v020_bundle: 
     _write_wav_16(short_wav, np.zeros(8000, dtype=np.float32), sr=16000, channels=1)
     r_sh = analyze_song_structure([{"wav_path": str(short_wav), "bus": "MASTER", "name": "Short"}], 120.0, config=StructureConfig(ml_mode="hybrid"))
     assert r_sh.analysis_engine == "dsp" and r_sh.ml_status == "fallback" and r_sh.fallback_reason == "INSUFFICIENT_BEATS"
+
+
+def test_v050_encrypted_metrical_bundle_and_onbeat_inference(tmp_path) -> None:
+    """Verify v0.5.0 encrypted 3-input bundle (patches, pos, metrical_feats) loads in RAM and runs onbeat_entering."""
+    v050_dir = REPO_ROOT / "artifacts" / "models" / "porgan_structure_ml" / "research" / "v0.5.0"
+    if not (v050_dir / "model.onnx.enc").is_file():
+        pytest.skip("v0.5.0 encrypted bundle not staged")
+
+    from engine.dsp.ml_vault import encrypt_model_bytes
+    from engine.dsp.ml_structure import (
+        clear_model_cache,
+        run_a3_inference,
+        validate_and_load_artifact_bundle,
+    )
+    from engine.dsp.beat_grid import build_constant_tempo_map, get_canonical_beat_anchors
+
+    # Copy bundle without plain model.onnx, re-encrypt with an ephemeral test DEK to avoid touching machine DPAPI state
+    test_dir = tmp_path / "v050_enc_test"
+    test_dir.mkdir()
+    for p in v050_dir.iterdir():
+        if p.is_file() and p.name != "model.onnx":
+            (test_dir / p.name).write_bytes(p.read_bytes())
+
+    plain_bytes = (v050_dir / "model.onnx").read_bytes()
+    plain_sha = hashlib.sha256(plain_bytes).hexdigest().lower()
+    test_dek = os.urandom(32)
+    enc_bytes = encrypt_model_bytes(
+        plain_bytes,
+        test_dek,
+        model_id="porgan_structure_ml",
+        model_version="v0.5.0",
+        plain_sha256=plain_sha,
+    )
+    (test_dir / "model.onnx.enc").write_bytes(enc_bytes)
+
+    # Update checksums.sha256 for the re-encrypted model.onnx.enc
+    chk_lines = []
+    for p in sorted(test_dir.iterdir()):
+        if p.is_file() and p.name != "checksums.sha256":
+            chk_lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest().lower()}  {p.name}")
+    (test_dir / "checksums.sha256").write_text("\n".join(chk_lines) + "\n", encoding="utf-8")
+
+    clear_model_cache()
+    bundle, err, warns = validate_and_load_artifact_bundle(
+        str(test_dir),
+        allow_research_models=True,
+        require_calibration=True,
+        dek_override=test_dek,
+    )
+    assert err is None and bundle is not None, f"Failed to load v0.5.0 encrypted bundle: {err} {warns}"
+    assert bundle.has_pos_input is True
+    assert bundle.has_metrical_input is True
+    assert bundle.metrical_dim == 6
+    assert bundle.boundary_alignment == "onbeat_entering"
+    assert bundle.is_calibrated is True
+
+    # Run 3-input inference with cached bundle
+    tmap = build_constant_tempo_map(120.0, 20.0, 4, 4, source="test")
+    anchors = get_canonical_beat_anchors(tmap)
+    n_b = len(anchors)
+    patches = np.random.default_rng(42).normal(-3.0, 1.0, size=(n_b, 64, 128)).astype(np.float32)
+    bt = np.array([a.time_sec for a in anchors], dtype=np.float64)
+    bq = np.array([a.beat_position_qn for a in anchors], dtype=np.float64)
+    pre_beats = (bt, bq, bt[1:].copy(), bq[1:].copy())
+
+    out = run_a3_inference(
+        [],
+        tmap,
+        model_dir=str(test_dir),
+        allow_research_models=True,
+        require_calibration=True,
+        precomputed_patches=patches,
+        precomputed_beats=pre_beats,
+    )
+    assert out.used is True
+    assert out.used_pos_input is True
+    assert out.used_metrical_input is True
+    assert out.boundary_alignment == "onbeat_entering"
+    assert out.boundary_logits.shape == (n_b - 1,)
+    assert out.boundary_probs is not None
+    assert np.all(np.isfinite(out.boundary_probs))
+    clear_model_cache()

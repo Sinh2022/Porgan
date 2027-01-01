@@ -9,7 +9,7 @@ labels: bug
 A clear description of what happened vs. what you expected.
 
 ### Environment
-- **App Version**: e.g. `v2.2.0`
+- **App Version**: e.g. `v2.3.0`
 - **OS**: e.g. Windows 11 24H2
 - **DAW & Format**: e.g. Nuendo 13 (`.npr`), FL Studio 25 (`.flp`), Ableton Live 12 (`.als`)
 

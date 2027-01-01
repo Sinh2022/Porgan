@@ -102,7 +102,6 @@ const SHORT_MAP: Record<string, string> = {
   "WORLD BUS": "WORLD",
   "FX BUS": "FX",
   "VOCAL BUS": "VOCAL",
-  UNGROUPED: "TOP",
 };
 
 export function shortBusLabel(name: string): string {

@@ -76,7 +76,7 @@ export const GitHubReportModal: React.FC<GitHubReportModalProps> = ({
           title: title.trim() || "Porgan User Report",
           description: description.trim(),
           logs: includeLogs && system.privacy.sendCrashReports ? formattedLogs : [],
-          app_version: "2.2.0",
+          app_version: "2.3.0",
           system_info: {
             os: navigator.platform || "Windows",
             view: activeView,
