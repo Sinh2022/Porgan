@@ -120,7 +120,7 @@ function nowTimeStr(): string {
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<AppView>("multitrack");
   const [defaultOutDir, setDefaultOutDir] = useState<string>("");
-  const [engineVersion, setEngineVersion] = useState<string>("2.2.0");
+  const [engineVersion, setEngineVersion] = useState<string>("2.3.0");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("general");
 
   const {
@@ -2381,7 +2381,7 @@ export const App: React.FC = () => {
               settings={settings}
               defaultOutDir={defaultOutDir}
               engineVersion={engineVersion}
-              appVersion="2.2.0"
+              appVersion="2.3.0"
               activeCategory={settingsCategory}
               onSelectCategory={setSettingsCategory}
               saveStatus={saveStatus}

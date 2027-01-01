@@ -162,8 +162,8 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
 
       const bundle = {
         generated_at: new Date().toISOString(),
-        app_version: diag?.app_version || "2.2.0",
-        engine_version: engineVersion || "2.2.0",
+        app_version: diag?.app_version || "2.3.0",
+        engine_version: engineVersion || "2.3.0",
         os: diag?.os || "windows",
         engine_available: diag?.engine_available ?? true,
         save_status: saveStatus,
@@ -216,12 +216,12 @@ export const DiagnosticsSettings: React.FC<DiagnosticsSettingsProps> = ({
         <div className="st-kv-table">
           <div className="st-kv-row">
             <span>App</span>
-            <span className="mono-path num">v{diag?.app_version || "2.2.0"}</span>
+            <span className="mono-path num">v{diag?.app_version || "2.3.0"}</span>
           </div>
           <div className="st-kv-row">
             <span>Engine</span>
             <span className="mono-path num">
-              v{engineVersion || "2.2.0"} ({diag?.engine_available ? "OK" : "Missing"})
+              v{engineVersion || "2.3.0"} ({diag?.engine_available ? "OK" : "Missing"})
             </span>
           </div>
           <div className="st-kv-row">

@@ -271,5 +271,5 @@ Tested across 3 user-confirmed real Nuendo (`.npr`) projects (`180 Degree` 26 tr
 ### 11.5 `v0.5.0` Automated Verification
 - **Pytest (`19/19 PASSED`):** `test_feedback_and_downbeat_dp.py` (6, incl. `sys.modules['numpy'] = None` stdlib-only check), `test_vault_crypto_and_flow.py` (5), `test_hybrid_ml_integration.py` (8).
 - **Synthetic Benchmark (`tests/benchmark_structure.py`):** `Invariants OK: True`, `HR.5 F1=0.894`, `HR3 F1=0.959`, `Median Err=0.0s`, `PFC F1=0.945`, `Macro-F1=0.836`, `Confident Acc=0.950`, `Abstain=0.003`.
-- **Desktop Installer Build (`scripts/build-desktop.ps1 -IncludeML -IncludeResearchModel`):** `Porgan_2.2.0_x64-setup.exe` (`53.90 MiB`, bundles `Beat This! small0` + encrypted `v0.5.0/model.onnx.enc` only).
+- **Desktop Installer Build (`scripts/build-desktop.ps1 -IncludeML -IncludeResearchModel`):** `Porgan_2.3.0_x64-setup.exe` (`53.90 MiB`, bundles `Beat This! small0` + encrypted `v0.5.0/model.onnx.enc` only).
 - **Licensing Status:** `research_only`; `commercial_candidate/` remains empty and `ml_mode = "off"` by default.

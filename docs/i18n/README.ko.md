@@ -4,7 +4,7 @@
 
 **멀티 DAW 자동 Bus 폴더 정리 · 컬러 동기화 · BPM/Key 감지 · 곡 구조 마커 · Auto Gain-Staging · 그리드 스냅 무음 컷 · 멀티트랙 프로젝트 생성기**
 
-[![Release](https://img.shields.io/badge/Release-v2.2.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.3.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
 [![Tauri 2.0](https://img.shields.io/badge/Tauri-2.0-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI%203%20Fluent%202-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2E9E6B?style=for-the-badge)](../../LICENSE)
@@ -77,5 +77,5 @@ Nuendo (`.npr`), Cubase (`.cpr`), FL Studio 25 (`.flp`), Studio One / Bitwig (`.
 
 ## 빠른 시작 & 문서
 
-- [Releases](https://github.com/Sinh2022/Porgan/releases)에서 **`Porgan_2.2.0_x64-setup.exe`**를 다운로드해 설치하세요.
+- [Releases](https://github.com/Sinh2022/Porgan/releases)에서 **`Porgan_2.3.0_x64-setup.exe`**를 다운로드해 설치하세요.
 - 상세 문서: [User Guide](../../docs/USER_GUIDE.md) · [Supported DAWs](../../docs/SUPPORTED_DAWS.md) · [Architecture](../../docs/ARCHITECTURE.md) · [Building](../../docs/BUILDING.md) · [Hybrid ML Report](../ml/HYBRID_INTEGRATION_REPORT.md) · [Security](../../SECURITY.md)

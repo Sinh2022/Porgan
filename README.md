@@ -4,7 +4,7 @@
 
 **Automated Multi-DAW Bus Folder Organizer, Hybrid DSP+ML Song Structure Markers, Auto Gain-Staging, BPM & Key Detector, Grid-Snapped Silence Cutter & Multitrack Project Creator**
 
-[![Release](https://img.shields.io/badge/Release-v2.2.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.3.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
 [![Tauri 2.0](https://img.shields.io/badge/Tauri-2.0-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI%203%20Fluent%202-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![Python](https://img.shields.io/badge/Engine-Python%203-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
@@ -81,7 +81,7 @@
 ## Quick Start
 
 ### Option 1 — Windows Installer (Recommended)
-1. Download **`Porgan_2.2.0_x64-setup.exe`** from the [Releases](https://github.com/Sinh2022/Porgan/releases) page.
+1. Download **`Porgan_2.3.0_x64-setup.exe`** from the [Releases](https://github.com/Sinh2022/Porgan/releases) page.
 2. Run the installer (Windows 10/11 x64, no admin rights required).
 3. Launch **Porgan** and drag-and-drop any DAW project file or multitrack `.wav` folder.
 

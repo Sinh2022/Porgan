@@ -69,4 +69,4 @@ npx tauri build
 
 Outputs:
 - **Release Binary**: `apps/desktop/src-tauri/target/release/Porgan.exe` (alongside `porgan-engine.exe`)
-- **NSIS Windows Setup**: `apps/desktop/src-tauri/target/release/bundle/nsis/Porgan_2.2.0_x64-setup.exe`
+- **NSIS Windows Setup**: `apps/desktop/src-tauri/target/release/bundle/nsis/Porgan_2.3.0_x64-setup.exe`

@@ -180,7 +180,7 @@ def main():
                 title=str(req.get("title") or ""),
                 description=str(req.get("description") or ""),
                 logs=req.get("logs"),
-                app_version=str(req.get("app_version") or "2.2.0"),
+                app_version=str(req.get("app_version") or APP_VERSION),
                 system_info=req.get("system_info"),
                 token=req.get("token"),
                 proxy=req.get("proxy"),
@@ -192,7 +192,7 @@ def main():
 
         if args.command == "check-updates":
             data = check_github_updates(
-                current_version=str(req.get("current_version") or "2.2.0"),
+                current_version=str(req.get("current_version") or APP_VERSION),
                 beta_channel=bool(req.get("beta_channel", False)),
                 proxy=req.get("proxy"),
             )

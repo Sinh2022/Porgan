@@ -15,7 +15,7 @@ Instead, report them privately using GitHub Private Vulnerability Reporting:
 - 👉 **[Report a Vulnerability Privately](https://github.com/Sinh2022/Porgan/security/advisories/new)**
 
 ### What to Include
-- Affected version (`v2.2.0`, commit SHA, or installer filename)
+- Affected version (`v2.3.0`, commit SHA, or installer filename)
 - Component involved (e.g. `.npr`/`.cpr`/`.flp`/`.als`/`.dawproject` parser, `engine/cli.py`, or Tauri IPC)
 - Reproduction steps or a minimal proof-of-concept file
 

@@ -4,7 +4,7 @@
 
 **多 DAW 自动 Bus 编组、色彩同步、BPM/调性检测、曲式标记、自动 Gain-Staging、节拍网格静音剪辑与分轨工程生成器**
 
-[![Release](https://img.shields.io/badge/Release-v2.2.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.3.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
 [![Tauri 2.0](https://img.shields.io/badge/Tauri-2.0-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI%203%20Fluent%202-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2E9E6B?style=for-the-badge)](../../LICENSE)
@@ -77,5 +77,5 @@ Nuendo (`.npr`)、Cubase (`.cpr`)、FL Studio 25 (`.flp`)、Studio One / Bitwig 
 
 ## 快速开始与文档
 
-- 前往 [Releases](https://github.com/Sinh2022/Porgan/releases) 下载 **`Porgan_2.2.0_x64-setup.exe`** 安装使用。
+- 前往 [Releases](https://github.com/Sinh2022/Porgan/releases) 下载 **`Porgan_2.3.0_x64-setup.exe`** 安装使用。
 - 详细文档：[User Guide](../../docs/USER_GUIDE.md) · [Supported DAWs](../../docs/SUPPORTED_DAWS.md) · [Architecture](../../docs/ARCHITECTURE.md) · [Building](../../docs/BUILDING.md) · [Hybrid ML Report](../ml/HYBRID_INTEGRATION_REPORT.md) · [Security](../../SECURITY.md)

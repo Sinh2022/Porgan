@@ -2,7 +2,7 @@
 
 All notable changes to **Porgan** are documented in this file.
 
-## [Unreleased]
+## [2.3.0] - 2027-01-01
 
 ### Added
 - **Hybrid DSP + ML Song Structure `v0.5.0` (`engine/dsp/beat_this_onnx.py`, `engine/dsp/ml_structure.py`, `artifacts/models/porgan_structure_ml/research/v0.5.0/`)**:

@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 GITHUB_REPO = "Sinh2022/Porgan"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 
 def sanitize_for_github(text: str) -> str:

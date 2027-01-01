@@ -4,7 +4,7 @@
 
 **マルチDAW対応の自動Busフォルダ整理・カラー同期・BPM/Key自動検出・楽曲構造マーカー・Auto Gain-Staging・グリッド吸着サイレンス切除・マルチトラックプロジェクト生成ツール**
 
-[![Release](https://img.shields.io/badge/Release-v2.2.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.3.0-60CDFF?style=for-the-badge)](https://github.com/Sinh2022/Porgan/releases)
 [![Tauri 2.0](https://img.shields.io/badge/Tauri-2.0-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI%203%20Fluent%202-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2E9E6B?style=for-the-badge)](../../LICENSE)
@@ -77,5 +77,5 @@ Nuendo (`.npr`) / Cubase (`.cpr`) / FL Studio 25 (`.flp`) / Studio One & Bitwig 
 
 ## クイックスタート & ドキュメント
 
-- [Releases](https://github.com/Sinh2022/Porgan/releases) から **`Porgan_2.2.0_x64-setup.exe`** をダウンロードして実行してください。
+- [Releases](https://github.com/Sinh2022/Porgan/releases) から **`Porgan_2.3.0_x64-setup.exe`** をダウンロードして実行してください。
 - 詳細ガイド: [User Guide](../../docs/USER_GUIDE.md) · [Supported DAWs](../../docs/SUPPORTED_DAWS.md) · [Architecture](../../docs/ARCHITECTURE.md) · [Building](../../docs/BUILDING.md) · [Hybrid ML Report](../ml/HYBRID_INTEGRATION_REPORT.md) · [Security](../../SECURITY.md)
