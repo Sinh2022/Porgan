@@ -5,7 +5,7 @@ import shutil
 import struct
 import sys
 from collections import Counter
-from typing import Optional
+from typing import Any, Optional
 
 from engine.dsp.silence import SilenceConfig, compute_group_aligned_segments, is_generic_track_name
 from engine.dsp.structure import detect_song_structure
@@ -14,6 +14,7 @@ from engine.core.classifier import (
     classify_track,
     get_active_bus_definitions,
     get_active_bus_map,
+    is_track_excluded,
 )
 from engine.core.resources import resource_path
 
@@ -1758,7 +1759,7 @@ def organize_cubase_nuendo(
         for b in non_empty_buses
         for _, _, _, _, wp in buckets[b.name]
         if wp
-    ] + [wp for _, _, _, _, wp in ungrouped_vocals if wp]
+    ] + [wp for _, nm, _, _, wp in ungrouped_vocals if wp and not is_track_excluded(nm)]
     bpm, tempo_updated = resolve_project_tempo(
         bpm_old,
         ".npr",
@@ -1788,7 +1789,7 @@ def organize_cubase_nuendo(
                     st_sec, _, _ = struct.unpack(">ddd", a_tgt[maes[0][2] + 2 : maes[0][2] + 26])
                     sc_items.append({"key": tidx, "bus": b.name, "wav_path": wav_path, "clip_start_sec": st_sec, "clip_offset_sec": 0.0, "clip_dur_sec": None})
         for tidx, tname, m, _, wav_path in ungrouped_vocals:
-            if not wav_path:
+            if not wav_path or is_track_excluded(tname):
                 continue
             maes = [o for o in objs if m[2] <= o[0] and o[3] <= m[3] and o[4] == "MAudioEvent"]
             if len(maes) == 1:
@@ -1914,7 +1915,7 @@ def organize_cubase_nuendo(
                         it_s["clip_spans"] = sp_s
                     wav_items_for_struct.append(it_s)
         for _, nm, m_o, _, wp in ungrouped_vocals:
-            if wp:
+            if wp and not is_track_excluded(nm):
                 it_s = {"wav_path": wp, "bus": "VOCAL BUS", "name": nm}
                 sp_s = _extract_track_clip_spans(a_tgt, objs, m_o, wp)
                 if sp_s:
@@ -2376,8 +2377,9 @@ def organize_cubase_nuendo(
         f.write(out)
 
     groups_report = {bdef.name: [nm for _, nm, _, _, _ in ch] for bdef, _, _, _, ch in bus_allocations}
-    if ungrouped_vocals:
-        groups_report["Top-Level (Stereo Out)"] = [nm for _, nm, _, _, _ in ungrouped_vocals]
+    non_excluded_ungrouped = [nm for _, nm, _, _, _ in ungrouped_vocals if not is_track_excluded(nm)]
+    if non_excluded_ungrouped:
+        groups_report["Top-Level (Stereo Out)"] = non_excluded_ungrouped
 
     note = "Đã gom Folder, tạo Group Channel, route Bus và tô màu đồng bộ."
     if silence_stats["tracks_split"] > 0:
@@ -2757,3 +2759,27 @@ def apply_gain_staging_nuendo(
         "native_clip_gain_supported": True,
         "note": note,
     }
+
+
+def read_nuendo_markers(in_path: str) -> list[dict[str, Any]]:
+    """Read MMarkerEvent labels and start_sec from a Nuendo (.npr) / Cubase (.cpr) file."""
+    _, chunks = load_rif2_chunks(in_path)
+    arch_idx = _find_chunk_indices(chunks)[0]
+    arch = next(x for x in chunks[arch_idx] if isinstance(x, (bytes, bytearray)) and len(x) > 64)
+    _, objs, _ = parse_arch_objects(arch)
+    markers: list[dict[str, Any]] = []
+    for _start, _sz_off, bstart, bend, nm, _kind, _tgt in objs:
+        if nm != "MMarkerEvent":
+            continue
+        body = arch[bstart:bend]
+        if len(body) < 18:
+            continue
+        slen = struct.unpack(">I", body[0:4])[0]
+        if 0 < slen < 256 and 4 + slen + 14 <= len(body):
+            raw_s = body[4 : 4 + slen].decode("utf-8", errors="replace")
+            clean_name = "".join(ch for ch in raw_s if ch.isprintable() and ch != "\ufeff").strip().upper()
+            start_sec = struct.unpack(">d", body[4 + slen + 6 : 4 + slen + 14])[0]
+            if math.isfinite(start_sec) and start_sec >= 0.0:
+                markers.append({"label": clean_name or "MARKER", "start_sec": round(float(start_sec), 4)})
+    markers.sort(key=lambda x: x["start_sec"])
+    return markers

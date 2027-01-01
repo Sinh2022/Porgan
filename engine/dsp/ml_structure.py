@@ -163,6 +163,9 @@ class _LoadedModelBundle:
     node_id_to_porgan: dict[int, str]
     max_window_beats: int
     overlap_beats: int
+    has_metrical_input: bool = False
+    metrical_dim: int = 0
+    boundary_alignment: str = "midpoint"
 
 
 @dataclass
@@ -200,6 +203,9 @@ class MLInferenceOutcome:
     node_id_to_porgan: dict[int, str] = field(default_factory=dict)
     runtime_sec: float = 0.0
     used_pos_input: bool = False
+    used_metrical_input: bool = False
+    boundary_alignment: str = "midpoint"
+    beat_is_downbeat: Any = None
 
     def query_segment_pair_similarity(
         self,
@@ -313,6 +319,27 @@ class MLInferenceOutcome:
         best_id = int(np.argmax(mean_p))
         lbl = self.node_id_to_porgan.get(best_id)
         return lbl, float(mean_p[best_id])
+
+    def build_same_segment_matrix(self) -> Optional[Any]:
+        """Reconstruct symmetric (N, N) float32 same_segment matrix from pairwise_windows."""
+        if not self.used or not self.pairwise_windows or self.beat_times_sec is None:
+            return None
+        n_b = int(len(self.beat_times_sec))
+        if n_b <= 0:
+            return None
+        np, _ = _lazy_import_ml()
+        if len(self.pairwise_windows) == 1:
+            ws, we, _same_sec, same_seg_fp16 = self.pairwise_windows[0]
+            if ws == 0 and we == n_b:
+                m = same_seg_fp16.astype(np.float32)
+                return 0.5 * (m + m.T)
+        acc = np.zeros((n_b, n_b), dtype=np.float32)
+        cnt = np.zeros((n_b, n_b), dtype=np.float32)
+        for ws, we, _same_sec, same_seg_fp16 in self.pairwise_windows:
+            acc[ws:we, ws:we] += same_seg_fp16.astype(np.float32)
+            cnt[ws:we, ws:we] += 1.0
+        mat = np.where(cnt > 0.0, acc / np.maximum(cnt, 1.0), 0.0)
+        return 0.5 * (mat + mat.T)
 
 
 def resolve_default_model_dir(allow_research_models: bool = False) -> Optional[str]:
@@ -535,6 +562,11 @@ def validate_and_load_artifact_bundle(
     has_pos_input = "pos" in in_names and in_ranks.get("pos") == 1
     if not has_pos_input:
         warnings.append("Legacy 1-input ONNX loaded (no global 'pos' input); chunked windows will use local 0..1 positions.")
+    has_metrical_input = "metrical_feats" in in_names and in_ranks.get("metrical_feats") == 2
+    metrical_dim = int(manifest.get("metrical_dim") or (6 if has_metrical_input else 0))
+    boundary_alignment = str(
+        manifest.get("boundary_alignment") or ("onbeat_entering" if has_metrical_input else "midpoint")
+    ).strip().lower()
 
     if out_ranks.get("boundary_logits") != 1 or out_ranks.get("pairwise_logits") != 3 or out_ranks.get("section_logits") != 2:
         return None, "SCHEMA_MISMATCH", [f"ONNX output rank mismatch: {out_ranks}"]
@@ -566,6 +598,9 @@ def validate_and_load_artifact_bundle(
         node_id_to_porgan=node_id_to_porgan,
         max_window_beats=max_w,
         overlap_beats=ov_w,
+        has_metrical_input=has_metrical_input,
+        metrical_dim=metrical_dim,
+        boundary_alignment=boundary_alignment,
     )
     with _CACHE_LOCK:
         _SESSION_CACHE[cache_key] = bundle
@@ -971,6 +1006,7 @@ def extract_beat_centered_patches_np(
     sr: int = ML_SAMPLE_RATE,
     hop_length: int = ML_HOP_LENGTH,
     patch_frames: int = ML_PATCH_FRAMES,
+    boundary_alignment: str = "midpoint",
 ) -> tuple[Any, Any, Any, Any, Any]:
     """
     Slice beat-centered log-Mel patches (N, 64, 128) strictly aligned to A0 BeatAnchors.
@@ -995,8 +1031,12 @@ def extract_beat_centered_patches_np(
         c_fr = max(0, min(n_frames - 1, int(round(t_s * sr / float(hop_length)))))
         patches[i] = padded[:, c_fr : c_fr + patch_frames]
 
-    bound_times = 0.5 * (beat_times[:-1] + beat_times[1:])
-    bound_qns = np.asarray([time_to_beat_position(float(t), tmap) for t in bound_times], dtype=np.float64)
+    if boundary_alignment == "onbeat_entering":
+        bound_times = beat_times[1:].copy()
+        bound_qns = beat_qns[1:].copy()
+    else:
+        bound_times = 0.5 * (beat_times[:-1] + beat_times[1:])
+        bound_qns = np.asarray([time_to_beat_position(float(t), tmap) for t in bound_times], dtype=np.float64)
     return patches, beat_times, beat_qns, bound_times, bound_qns
 
 
@@ -1045,6 +1085,8 @@ def run_a3_inference(
     max_beats_hard_cap: int = 4096,
     precomputed_patches: Any = None,
     precomputed_beats: Optional[tuple[Any, Any, Any, Any]] = None,
+    precomputed_mix_22k: Any = None,
+    precomputed_metrical_feats: Any = None,
     sr_guard: Optional[int] = None,
     injected_session: Any = None,
 ) -> MLInferenceOutcome:
@@ -1099,8 +1141,12 @@ def run_a3_inference(
             patches = np.asarray(precomputed_patches, dtype=np.float32)
             beat_times, beat_qns, bound_times, bound_qns = precomputed_beats
         else:
-            mix_22k, sr_22k, dec_warns = assemble_timeline_22k(normalized_items, target_sr=ML_SAMPLE_RATE, sr_guard=sr_guard)
-            warns.extend(dec_warns)
+            if precomputed_mix_22k is not None:
+                mix_22k = np.asarray(precomputed_mix_22k, dtype=np.float32)
+                sr_22k = ML_SAMPLE_RATE
+            else:
+                mix_22k, sr_22k, dec_warns = assemble_timeline_22k(normalized_items, target_sr=ML_SAMPLE_RATE, sr_guard=sr_guard)
+                warns.extend(dec_warns)
             if mix_22k.size < sr_22k * 2:
                 return MLInferenceOutcome(
                     used=False,
@@ -1112,7 +1158,9 @@ def run_a3_inference(
                     license_tier=bundle.license_tier,
                 )
             log_mel = compute_slaney_log_mel_22k(mix_22k, sr=sr_22k)
-            patches, beat_times, beat_qns, bound_times, bound_qns = extract_beat_centered_patches_np(log_mel, tmap)
+            patches, beat_times, beat_qns, bound_times, bound_qns = extract_beat_centered_patches_np(
+                log_mel, tmap, boundary_alignment=bundle.boundary_alignment
+            )
     except Exception as exc:
         return MLInferenceOutcome(
             used=False,
@@ -1157,6 +1205,39 @@ def run_a3_inference(
         )
 
     global_pos = (np.arange(n_beats, dtype=np.float32) / float(max(1, n_beats - 1))).astype(np.float32)
+    metrical_feats: Any = None
+    if bundle.has_metrical_input:
+        m_dim = max(1, int(bundle.metrical_dim or 6))
+        if precomputed_metrical_feats is not None:
+            cand_mf = np.asarray(precomputed_metrical_feats, dtype=np.float32)
+            if cand_mf.shape == (n_beats, m_dim):
+                metrical_feats = cand_mf
+        if metrical_feats is None:
+            if m_dim == 6:
+                from engine.dsp.beat_this_onnx import build_metrical_features
+
+                anchors_mf = get_canonical_beat_anchors(tmap)
+                if len(anchors_mf) == n_beats:
+                    b_probs = np.asarray([float(a.confidence) for a in anchors_mf], dtype=np.float32)
+                    db_probs = np.asarray(
+                        [float(a.onset_strength) if a.is_downbeat else 0.05 for a in anchors_mf],
+                        dtype=np.float32,
+                    )
+                    is_db = np.asarray([bool(a.is_downbeat) for a in anchors_mf], dtype=bool)
+                    metrical_feats = build_metrical_features(beat_times, b_probs, db_probs, is_db)
+            if metrical_feats is None or metrical_feats.shape != (n_beats, m_dim):
+                metrical_feats = np.zeros((n_beats, m_dim), dtype=np.float32)
+        if not np.all(np.isfinite(metrical_feats)):
+            return MLInferenceOutcome(
+                used=False,
+                status="fallback",
+                fallback_reason="INVALID_INPUT_FEATURES",
+                warnings=warns + ["Non-finite values in metrical_feats."],
+                model_version=bundle.model_version,
+                model_sha256=bundle.model_sha256,
+                license_tier=bundle.license_tier,
+            )
+
     windows = _build_chunk_windows(n_beats, bundle.max_window_beats, bundle.overlap_beats)
     seam_beats: list[int] = []
     for k in range(len(windows) - 1):
@@ -1197,6 +1278,8 @@ def run_a3_inference(
         feed = {"patches": patches[ws:we]}
         if bundle.has_pos_input:
             feed["pos"] = global_pos[ws:we]
+        if bundle.has_metrical_input and metrical_feats is not None:
+            feed["metrical_feats"] = metrical_feats[ws:we]
 
         try:
             outs = sess.run(run_outputs, feed)
@@ -1295,6 +1378,12 @@ def run_a3_inference(
         is_cal = False
         cal_ver = None
 
+    anchors_db = get_canonical_beat_anchors(tmap)
+    if len(anchors_db) == n_beats:
+        beat_is_db = np.asarray([bool(a.is_downbeat) for a in anchors_db], dtype=bool)
+    else:
+        beat_is_db = np.zeros(n_beats, dtype=bool)
+
     return MLInferenceOutcome(
         used=True,
         status="used",
@@ -1325,4 +1414,7 @@ def run_a3_inference(
         node_id_to_porgan=bundle.node_id_to_porgan,
         runtime_sec=round(time.perf_counter() - t0, 4),
         used_pos_input=bundle.has_pos_input,
+        used_metrical_input=bundle.has_metrical_input,
+        boundary_alignment=bundle.boundary_alignment,
+        beat_is_downbeat=beat_is_db,
     )

@@ -343,6 +343,28 @@ def main():
                 config=st_cfg,
             )
             sections = [s.to_dict() for s in st_res.sections]
+            if req.get("project_path") and sections:
+                try:
+                    from engine.dsp.feedback_tracker import register_tracked_project
+
+                    fb = getattr(st_res, "_feedback_payload", {}) or {}
+                    register_tracked_project(
+                        str(req["project_path"]),
+                        daw_type=Path(str(req["project_path"])).suffix.lower().lstrip("."),
+                        context=str(fb.get("context") or "multitrack"),
+                        bpm=float(fb.get("bpm") or bpm_val),
+                        time_sig_num=int(fb.get("time_sig_num") or ts_num),
+                        time_sig_den=int(fb.get("time_sig_den") or ts_den),
+                        written_markers=[{"label": s["label"], "start_sec": s["start_sec"]} for s in sections],
+                        a3_snapshot=fb.get("a3_snapshot"),
+                        dsp_snapshot=fb.get("dsp_snapshot"),
+                        z_full=fb.get("z_full"),
+                        metrical_feats=fb.get("metrical_feats"),
+                        beat_times_sec=fb.get("beat_times_sec"),
+                        is_downbeat=fb.get("is_downbeat"),
+                    )
+                except Exception:
+                    pass
             _emit({
                 "type": "result",
                 "ok": True,
@@ -415,17 +437,39 @@ def main():
                     update_markers=bool(req.get("update_markers", True)),
                     overwrite=bool(req.get("overwrite", False)),
                 )
+            try:
+                from engine.dsp.feedback_tracker import register_tracked_project
+
+                out_p = str(res.get("output_path") or req["path"])
+                secs_ov = req.get("sections_override") or []
+                if out_p and secs_ov:
+                    register_tracked_project(
+                        out_p,
+                        daw_type=str(res.get("daw") or ""),
+                        context="multitrack",
+                        bpm=float(req.get("bpm") or 120.0),
+                        time_sig_num=int(req.get("time_sig_num") or 4),
+                        time_sig_den=int(req.get("time_sig_den") or 4),
+                        written_markers=[{"label": s.get("label", ""), "start_sec": s.get("start_sec", 0.0)} for s in secs_ov],
+                    )
+            except Exception:
+                pass
             _emit_progress("done", 100, "Gain-Staging hoàn tất!")
             _emit({"type": "result", "ok": True, "data": res})
             return
 
         if args.command == "organize":
             overrides = req.get("bus_overrides") or {}
+            excluded_tracks = req.get("excluded_tracks") or []
             custom_buses = req.get("custom_buses")
             scfg = _parse_silence_cfg(req.get("silence_cfg"))
             _emit_progress("load", 15, "Đang đọc cấu trúc project DAW...")
             _emit_progress("process", 45, "Đang gom Bus, đo Tempo & cắt im lặng bám Grid...")
-            with bus_override_scope(overrides, custom_buses=custom_buses), structure_ml_scope(
+            with bus_override_scope(
+                overrides,
+                custom_buses=custom_buses,
+                excluded_tracks=excluded_tracks,
+            ), structure_ml_scope(
                 ml_mode=str(req.get("ml_mode") or "off").strip().lower(),
                 ml_model_dir=req.get("ml_model_dir"),
                 allow_research_models=bool(req.get("allow_research_models", False)),
@@ -445,6 +489,23 @@ def main():
                     detect_markers=bool(req.get("detect_markers", True)),
                     markers_override=req.get("markers_override"),
                 )
+            try:
+                from engine.dsp.feedback_tracker import register_tracked_project
+
+                out_p = str(res.get("output_path") or "")
+                secs_w = req.get("markers_override") or res.get("sections") or []
+                if out_p and secs_w:
+                    register_tracked_project(
+                        out_p,
+                        daw_type=str(res.get("daw") or ""),
+                        context="multitrack",
+                        bpm=float(res.get("bpm") or 120.0),
+                        time_sig_num=int(res.get("time_sig_num") or 4),
+                        time_sig_den=int(res.get("time_sig_den") or 4),
+                        written_markers=[{"label": s.get("label", ""), "start_sec": s.get("start_sec", 0.0)} for s in secs_w],
+                    )
+            except Exception:
+                pass
             _emit_progress("write", 90, "Đang hoàn thiện file đầu ra...")
             _emit_progress("done", 100, "Hoàn tất!")
             _emit({"type": "result", "ok": True, "data": res})
@@ -582,6 +643,19 @@ def main():
             removed = clear_activated_license()
             clear_model_cache()
             _emit({"type": "result", "ok": True, "data": {"removed": removed, "unlocked": False}})
+            return
+
+        if args.command == "feedback-idle-scan":
+            from engine.dsp.feedback_tracker import run_idle_feedback_scan
+
+            res = run_idle_feedback_scan(max_projects_per_tick=int(req.get("max_projects", 2)))
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "feedback-status":
+            from engine.dsp.feedback_tracker import get_feedback_status
+
+            _emit({"type": "result", "ok": True, "data": get_feedback_status()})
             return
 
     except UnsupportedDAWError as exc:

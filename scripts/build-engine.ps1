@@ -46,18 +46,23 @@ try {
             "--exclude-module", "PIL",
             "--exclude-module", "pytest"
         )
+        $BeatThisOnnx = Join-Path $RepoRoot "artifacts\models\beat_this\beat_this_small0.onnx"
+        if (-not (Test-Path $BeatThisOnnx)) {
+            throw "Missing Beat This! ONNX model: $BeatThisOnnx"
+        }
+        $PyArgs += @("--add-data", "$BeatThisOnnx;artifacts\models\beat_this")
         if ($IncludeResearchModel) {
-            $ModelDir = Join-Path $RepoRoot "artifacts\models\porgan_structure_ml\research\v0.4.0"
+            $ModelDir = Join-Path $RepoRoot "artifacts\models\porgan_structure_ml\research\v0.5.0"
             if (-not (Test-Path (Join-Path $ModelDir "model.onnx.enc")) -or -not (Test-Path (Join-Path $ModelDir "model_manifest.json"))) {
-                throw "Missing encrypted v0.4.0 research model files (model.onnx.enc) in $ModelDir"
+                throw "Missing encrypted v0.5.0 research model files (model.onnx.enc) in $ModelDir"
             }
-            $StageDir = Join-Path $env:TEMP ("porgan_stage_v040_" + [guid]::NewGuid().ToString("N"))
+            $StageDir = Join-Path $env:TEMP ("porgan_stage_v050_" + [guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
             Get-ChildItem -Path $ModelDir -File | Where-Object { $_.Name -ne "model.onnx" } | ForEach-Object {
                 Copy-Item -Path $_.FullName -Destination (Join-Path $StageDir $_.Name) -Force
             }
-            Write-Host "      Bundling ENCRYPTED research ONNX model (model.onnx.enc ONLY) v0.4.0 into sidecar..."
-            $PyArgs += @("--add-data", "$StageDir;artifacts\models\porgan_structure_ml\research\v0.4.0")
+            Write-Host "      Bundling Beat This! small0 + ENCRYPTED research ONNX model (model.onnx.enc ONLY) v0.5.0 into sidecar..."
+            $PyArgs += @("--add-data", "$StageDir;artifacts\models\porgan_structure_ml\research\v0.5.0")
         }
     } else {
         Write-Host "[1/2] Building Python sidecar (porgan-engine stdlib-only A0 baseline)..."

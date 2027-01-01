@@ -1,0 +1,43 @@
+{
+  "label_map_version": "porgan_ml_label_map_v1",
+  "pairwise_id_to_class": {
+    "0": "same_segment",
+    "1": "same_section",
+    "2": "different_section"
+  },
+  "node_id_to_label": {
+    "0": "INTRO",
+    "1": "VERSE",
+    "2": "PRE",
+    "3": "CHORUS",
+    "4": "BRIDGE",
+    "5": "OUTRO",
+    "6": "INSTRUMENTAL",
+    "7": "TRANSITION"
+  },
+  "node_to_porgan_taxonomy": {
+    "0": "INTRO",
+    "1": "VERSE",
+    "2": "PRE",
+    "3": "CHORUS",
+    "4": "BRIDGE",
+    "5": "OUTRO",
+    "6": "INSTRUMENTAL",
+    "7": "TRANSITION"
+  },
+  "porgan_taxonomy_11": [
+    "INTRO",
+    "VERSE",
+    "PRE",
+    "CHORUS",
+    "POST",
+    "BRIDGE",
+    "FINAL CHORUS",
+    "OUTRO",
+    "INSTRUMENTAL",
+    "TRANSITION",
+    "UNKNOWN"
+  ],
+  "node_head_enabled_default": false,
+  "node_head_note": "Auxiliary diagnostic only; A0 DSP remains semantic authority until Macro-F1 beats A0."
+}

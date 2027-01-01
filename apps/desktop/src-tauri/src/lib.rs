@@ -315,6 +315,16 @@ async fn vault_deactivate(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn feedback_idle_scan(app: AppHandle, payload: Option<Value>) -> Result<Value, String> {
+    run_engine_command(app, "feedback-idle-scan", payload).await
+}
+
+#[tauri::command]
+async fn feedback_status(app: AppHandle) -> Result<Value, String> {
+    run_engine_command(app, "feedback-status", None).await
+}
+
+#[tauri::command]
 async fn get_github_status(app: AppHandle, token: Option<String>) -> Result<Value, String> {
     let payload = json!({ "token": token });
     run_engine_command(app, "github-status", Some(payload)).await
@@ -906,6 +916,8 @@ pub fn run() {
             vault_request_otp,
             vault_verify_otp,
             vault_deactivate,
+            feedback_idle_scan,
+            feedback_status,
             get_github_status,
             submit_github_issue,
             check_updates,

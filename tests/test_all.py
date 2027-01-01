@@ -2565,6 +2565,110 @@ def test_bg_tempo_map_coordinates_and_tracking():
     print("[PASS] test_bg_tempo_map_coordinates_and_tracking")
 
 
+def test_excluded_tracks_scope():
+    from engine.core.classifier import bus_override_scope, classify_track, is_track_excluded
+
+    name = "BEN - 180 Degree (Instrumental)"
+    assert not is_track_excluded(name)
+    assert classify_track(name, group_vocals=True) == "FX BUS"
+
+    with bus_override_scope(
+        overrides={name: "FX BUS"},
+        excluded_tracks=[name],
+    ):
+        assert is_track_excluded(name)
+        assert classify_track(name, group_vocals=True) is None
+        assert classify_track("PIANO", group_vocals=True) == "KEY BUS"
+
+    assert not is_track_excluded(name)
+    assert classify_track(name, group_vocals=True) == "FX BUS"
+    print("[PASS] test_excluded_tracks_scope")
+
+
+def test_structure_monotonic_bars_and_no_subbar_collapse():
+    import wave
+    import numpy as np
+    from engine.dsp.ml_structure import MLInferenceOutcome
+    from engine.dsp.structure import StructureConfig, analyze_song_structure
+
+    sr = 22050
+    bpm = 67.0
+    bar_sec = 4.0 * 60.0 / bpm
+    n_bars = 24
+    dur_sec = n_bars * bar_sec + 0.5
+    t = np.arange(int(dur_sec * sr), dtype=np.float64) / sr
+    # Build 3 distinct sections (bars 0..8, 8..16, 16..24) with +0.25s offset
+    sig = np.zeros_like(t)
+    for b in range(n_bars):
+        t0 = 0.25 + b * bar_sec
+        t1 = t0 + bar_sec
+        mask = (t >= t0) & (t < t1)
+        if b < 8:
+            sig[mask] = 0.20 * np.sin(2 * np.pi * 220.0 * t[mask])
+        elif b < 16:
+            sig[mask] = 0.65 * (np.sin(2 * np.pi * 440.0 * t[mask]) + 0.5 * np.sin(2 * np.pi * 880.0 * t[mask]))
+        else:
+            sig[mask] = 0.25 * np.sin(2 * np.pi * 330.0 * t[mask])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wav_p = os.path.join(tmp, "Monotonic67.wav")
+        pcm = (np.clip(sig, -1.0, 1.0) * 32767.0).astype(np.int16)
+        with wave.open(wav_p, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+
+        n_beats = n_bars * 4
+        bt = 0.25 + np.arange(n_beats, dtype=np.float64) * (60.0 / bpm)
+        bq = np.arange(n_beats, dtype=np.float64)
+        mt = 0.5 * (bt[:-1] + bt[1:])
+        mq = 0.5 * (bq[:-1] + bq[1:])
+        # Low-probability off-bar midpoints (0.03-0.05) must NOT pull barlines off-grid
+        b_logits = np.full(n_beats - 1, -3.5, dtype=np.float32)
+        b_probs = np.full(n_beats - 1, 0.04, dtype=np.float32)
+        # Put high-prob boundaries at bar 8 and bar 16
+        b_logits[31] = 4.0
+        b_probs[31] = 0.92
+        b_logits[63] = 4.0
+        b_probs[63] = 0.92
+        adj_p = np.tile(np.array([[0.90, 0.08, 0.02]], dtype=np.float32), (n_beats - 1, 1))
+        sec_p = np.full((n_beats, 8), 0.02, dtype=np.float32)
+        sec_p[:32, 1] = 0.85   # VERSE
+        sec_p[32:64, 3] = 0.85  # CHORUS
+        sec_p[64:, 7] = 0.85   # OUTRO
+        ml_out = MLInferenceOutcome(
+            used=True,
+            status="used",
+            model_version="synth",
+            model_sha256="abc",
+            license_tier="research_only",
+            is_calibrated=True,
+            calibration_version="synth_cal",
+            beat_times_sec=bt,
+            beat_positions_qn=bq,
+            boundary_times_sec=mt,
+            boundary_qns=mq,
+            boundary_logits=b_logits,
+            boundary_probs=b_probs,
+            adj_pair_probs=adj_p,
+            section_probs=sec_p,
+            z_full=np.zeros((n_beats, 128), dtype=np.float32),
+        )
+        res = analyze_song_structure(
+            [{"wav_path": wav_p, "bus": "MASTER", "name": "Mix"}],
+            bpm=bpm,
+            config=StructureConfig(ml_mode="hybrid", ml_precomputed_outcome=ml_out),
+        )
+        assert len(res.sections) >= 2
+        for idx, sec in enumerate(res.sections):
+            assert sec.start_bar < sec.end_bar, sec
+            if idx > 0:
+                assert sec.start_bar == res.sections[idx - 1].end_bar, (res.sections[idx - 1], sec)
+            assert (sec.end_sec - sec.start_sec) >= 1.5, sec
+    print("[PASS] test_structure_monotonic_bars_and_no_subbar_collapse")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -2597,4 +2701,6 @@ if __name__ == "__main__":
     test_p1_structure_edges_confidence_and_clustering()
     test_p1_native_marker_writing_all_daws()
     test_bg_tempo_map_coordinates_and_tracking()
-    print("\nALL 31 TESTS PASSED!")
+    test_excluded_tracks_scope()
+    test_structure_monotonic_bars_and_no_subbar_collapse()
+    print("\nALL 33 TESTS PASSED!")
